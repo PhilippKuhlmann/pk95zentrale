@@ -1,0 +1,30 @@
+# PK95 Monitoring Zentrale – one container for all customer instances.
+#
+#   docker compose up -d --build
+#   docker compose logs pk95zentrale     # setup code for the first login
+#
+# Recommended: behind a reverse proxy with a valid certificate (see README, Caddy example).
+# The customer containers check the Zentrale's certificate when they push; with the
+# self-signed certificate of the Zentrale the push fails.
+#
+# The image runs as uid/gid 10001. The named volume takes over the ownership of /data.
+services:
+  pk95zentrale:
+    build: .
+    image: pk95zentrale:latest
+    container_name: pk95zentrale
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - pk95zen-data:/data
+    environment:
+      TZ: Europe/Berlin
+      PK95ZEN_NO_TLS: "1"
+      PK95ZEN_LISTEN: ":8080"
+      # Address the containers push to (shown in the UI as push URL).
+      PK95ZEN_PUBLIC_URL: "https://zentrale.example.de"
+      # PK95ZEN_NAME: "PK95 IT-Service"
+
+volumes:
+  pk95zen-data:

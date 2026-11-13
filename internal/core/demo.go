@@ -1,0 +1,278 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"math/rand/v2"
+	"strings"
+	"time"
+
+	"pk95zentrale/internal/model"
+)
+
+// Demo mode (PK95ZEN_DEMO=1): simulated customer containers push their summaries every
+// 30 seconds. One customer went silent two hours ago, one is in maintenance and one is
+// fetched over the API (pull) from an address that does not answer.
+
+type demoDevice struct {
+	name, typ, group, host string
+	checks                 int
+	// problems are the possible bad states with their check and message
+	problems []demoProblem
+}
+
+type demoProblem struct {
+	state, check, msg string
+	weight            float64 // chance per round to be active
+}
+
+type demoCustomer struct {
+	name, group, url string
+	silent           bool // stopped reporting 2 h ago
+	maint            bool
+	devices          []demoDevice
+}
+
+func demoCustomers() []demoCustomer {
+	pve := func(n, host string, p ...demoProblem) demoDevice {
+		return demoDevice{name: n, typ: "proxmox", group: "Virtualisierung", host: host, checks: 38, problems: p}
+	}
+	srv := func(n, host string, p ...demoProblem) demoDevice {
+		return demoDevice{name: n, typ: "agent", group: "Server", host: host, checks: 21, problems: p}
+	}
+	sw := func(n, host string, p ...demoProblem) demoDevice {
+		return demoDevice{name: n, typ: "snmp", group: "Netzwerk", host: host, checks: 30, problems: p}
+	}
+	ups := func(n, host string, p ...demoProblem) demoDevice {
+		return demoDevice{name: n, typ: "nut", group: "Netzwerk", host: host, checks: 6, problems: p}
+	}
+	web := func(n, host string, p ...demoProblem) demoDevice {
+		return demoDevice{name: n, typ: "net", group: "Dienste", host: host, checks: 4, problems: p}
+	}
+	disk := demoProblem{"warn", "Festplatte C:", "Festplatte C: 91 % ≥ 85 %", 0.6}
+	return []demoCustomer{
+		{name: "Muster GmbH", group: "Kunden/Nord", url: "https://monitor.muster.de:8443", devices: []demoDevice{
+			pve("pve-cluster", "10.0.0.5", demoProblem{"warn", "Updates pve2", "12 Updates ausstehend, davon 3 Sicherheitsupdates", 0.3}),
+			srv("srv-dc01", "10.0.0.10", disk),
+			srv("srv-file01", "10.0.0.11"),
+			srv("srv-sql01", "10.0.0.12", demoProblem{"crit", "Dienst MSSQLSERVER", "Dienst MSSQLSERVER gestoppt", 0.08}),
+			sw("sw-core", "10.0.0.2"), sw("sw-etage2", "10.0.0.3"),
+			ups("usv-serverraum", "10.0.0.4"),
+			web("Website", "www.muster.de", demoProblem{"warn", "TLS-Zertifikat", "Zertifikat läuft in 12 Tagen ab", 1}),
+		}},
+		{name: "Bäckerei Krume", group: "Kunden/Nord", url: "https://krume.pk95.de", devices: []demoDevice{
+			srv("kasse-srv", "192.168.10.5"), srv("buero-pc", "192.168.10.20"),
+			sw("switch-laden", "192.168.10.2"), web("Onlineshop", "shop.krume.de"),
+		}},
+		{name: "Kanzlei Recht & Partner", group: "Kunden/Süd", url: "https://mon.recht-partner.de:8443", devices: []demoDevice{
+			pve("pve01", "10.10.0.5", demoProblem{"crit", "ZFS-Pool rpool", "Pool rpool DEGRADED – Platte sdb ausgefallen", 1}),
+			srv("dc01", "10.10.0.10"), srv("dms01", "10.10.0.11", demoProblem{"warn", "Arbeitsspeicher", "Arbeitsspeicher 93 % ≥ 90 %", 0.5}),
+			sw("sw01", "10.10.0.2"), ups("usv01", "10.10.0.3", demoProblem{"warn", "Akku", "Akku tauschen (Selbsttest fehlgeschlagen)", 1}),
+			demoDevice{name: "drucker-empfang", typ: "snmp", group: "Drucker", host: "10.10.0.40", checks: 5,
+				problems: []demoProblem{{"warn", "Toner Schwarz", "Toner Schwarz 6 %", 0.7}}},
+		}},
+		{name: "Autohaus Nord", group: "Kunden/Nord", url: "https://monitoring.autohaus-nord.de", devices: []demoDevice{
+			pve("pve-a", "172.16.0.5"), pve("pve-b", "172.16.0.6"),
+			srv("dms-server", "172.16.0.20"), srv("werkstatt-pc", "172.16.0.30", disk),
+			sw("core-sw", "172.16.0.2"), sw("werkstatt-sw", "172.16.0.3", demoProblem{"warn", "Port 24", "Port 24: 1.204 Fehler/min", 0.15}),
+			ups("usv", "172.16.0.4"), web("VPN", "vpn.autohaus-nord.de"),
+		}},
+		{name: "Praxis Dr. Weiß", group: "Kunden/Süd", url: "https://praxis-weiss.pk95.de", devices: []demoDevice{
+			srv("praxis-srv", "192.168.1.10", demoProblem{"warn", "Sicherung", "Letzte Sicherung vor 30 Std.", 0.25}),
+			srv("empfang", "192.168.1.21"), srv("behandlung1", "192.168.1.22"),
+			sw("switch", "192.168.1.2"), ups("usv", "192.168.1.3"),
+		}},
+		{name: "Hotel Seeblick", group: "Kunden/Süd", url: "https://hotel-seeblick.pk95.de", silent: true, devices: []demoDevice{
+			srv("rezeption", "10.1.1.10"), srv("pms-server", "10.1.1.11"), sw("sw-keller", "10.1.1.2"), web("Buchung", "buchen.seeblick.de"),
+		}},
+		{name: "Architekturbüro Linie", group: "Kunden/Süd", url: "https://linie.pk95.de", maint: true, devices: []demoDevice{
+			pve("pve", "10.5.0.5", demoProblem{"crit", "Knoten pve", "Knoten pve offline (Neustart nach Update)", 1}),
+			srv("cad-ws1", "10.5.0.21"), srv("nas", "10.5.0.30"),
+		}},
+		{name: "PK95 intern", url: "https://monitor.pk95.de", devices: []demoDevice{
+			pve("pve-rz1", "10.95.0.5"), pve("pve-rz2", "10.95.0.6"), pve("pbs", "10.95.0.9"),
+			srv("mail", "10.95.0.20"), srv("web01", "10.95.0.21"), srv("dns1", "10.95.0.22"),
+			sw("rz-core", "10.95.0.2"), ups("rz-usv", "10.95.0.3"),
+			web("pk95.de", "pk95.de"), web("Kundenportal", "portal.pk95.de", demoProblem{"crit", "HTTP", "HTTP 502 Bad Gateway", 0.05}),
+		}},
+	}
+}
+
+// demoSummary builds the summary of a simulated customer at now.
+func demoSummary(cu demoCustomer, ids map[string]int64, now time.Time, r *rand.Rand) model.Summary {
+	s := model.Summary{Instance: cu.name, Version: "1.4.2", URL: cu.url, Time: now.Unix(), State: "ok",
+		Counts: map[string]int{"ok": 0, "warn": 0, "crit": 0, "unknown": 0, "maintenance": 0, "disabled": 0}}
+	rank := map[string]int{"ok": 0, "unknown": 1, "warn": 2, "crit": 3}
+	for i, d := range cu.devices {
+		id := fmt.Sprintf("d%02d%s", i, strings.ToLower(strings.ReplaceAll(d.name, " ", "")))
+		ds := model.DeviceSummary{ID: id, Name: d.name, Type: d.typ, Group: d.group, Host: d.host, Enabled: true, State: "ok",
+			LastSeen: now.Unix() - int64(r.IntN(50)), Checks: map[string]int{"ok": d.checks, "warn": 0, "crit": 0, "unknown": 0}}
+		var msgs []string
+		for _, p := range d.problems {
+			key := cu.name + "|" + d.name + "|" + p.check
+			// A problem starts active with its weight and then flips rarely (about every
+			// 15 minutes on average), so the demo changes now and then without flickering.
+			on, known := ids[key] > 0, ids[key] != 0
+			if !known {
+				on = r.Float64() < p.weight
+			} else if p.weight < 1 && r.Float64() < 0.03 {
+				on = !on
+			}
+			if !on {
+				ids[key] = -1
+				continue
+			}
+			if ids[key] < 0 {
+				ids[key] = 0
+			}
+			if ids[key] == 0 {
+				ids[""]++                             // sequence of the simulated alert ids
+				ids[key] = ids[""] + int64(r.IntN(3)) // + jitter for varied start times; ids stay unique below
+				ids[""] = ids[key]
+			}
+			ds.Checks["ok"]--
+			ds.Checks[p.state]++
+			msgs = append(msgs, p.msg)
+			if rank[p.state] > rank[ds.State] {
+				ds.State = p.state
+			}
+			s.Alerts = append(s.Alerts, model.Alert{ID: ids[key], DeviceID: id, DeviceName: d.name, CheckKey: "demo:" + p.check,
+				CheckName: p.check, Severity: p.state, Message: p.msg, Started: now.Unix() - ids[key]*97})
+		}
+		if len(msgs) == 1 {
+			ds.Message = msgs[0]
+		} else if len(msgs) > 1 {
+			ds.Message = fmt.Sprintf("%d Probleme: %s", len(msgs), strings.Join(msgs, "; "))
+		}
+		s.Counts[ds.State]++
+		if rank[ds.State] > rank[s.State] {
+			s.State = ds.State
+		}
+		s.Devices = append(s.Devices, ds)
+	}
+	return s
+}
+
+// StartDemo creates the simulated customers (once) and feeds them until ctx is done.
+func (c *Core) StartDemo(ctx context.Context) error {
+	c.mu.Lock()
+	empty := len(c.inst) == 0
+	c.mu.Unlock()
+	customers := demoCustomers()
+	byName := map[string]string{}
+	if empty {
+		now := c.Now()
+		for _, cu := range customers {
+			in, _, errs, err := c.SaveInstance(model.Instance{Name: cu.name, Group: cu.group, Mode: model.ModePush, Interval: 1, Enabled: true})
+			if err != nil || len(errs) > 0 {
+				return fmt.Errorf("demo instance %s: %v %v", cu.name, err, errs)
+			}
+			byName[cu.name] = in.ID
+			if cu.maint {
+				_ = c.SetMaintenance(in.ID, now.Add(3*time.Hour).Unix())
+			}
+			c.demoBackfill(in.ID, cu, now)
+		}
+		// A pull instance whose container does not answer (shows the error handling).
+		if _, _, _, err := c.SaveInstance(model.Instance{Name: "Stadtwerke Süd", Group: "Kunden/Süd", Mode: model.ModePull, Interval: 1,
+			Enabled: true, URL: "https://127.0.0.1:1", APIToken: "pk95_demo0000000000000000000000000000000000", Insecure: true}); err != nil {
+			return err
+		}
+	} else {
+		for _, r := range c.Rows() {
+			byName[r.Name] = r.ID
+		}
+	}
+	r := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 95))
+	ids := map[string]int64{}
+	feed := func(first bool) {
+		now := c.Now()
+		for _, cu := range customers {
+			id := byName[cu.name]
+			if id == "" {
+				continue
+			}
+			if cu.silent {
+				if first && empty {
+					c.demoIngestAt(id, demoSummary(cu, ids, now.Add(-2*time.Hour), r), now.Add(-2*time.Hour))
+				}
+				continue
+			}
+			if err := c.Ingest(id, demoSummary(cu, ids, now, r), "127.0.0.1"); err != nil {
+				log.Printf("demo %s: %v", cu.name, err)
+			}
+		}
+	}
+	feed(true)
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				feed(false)
+			}
+		}
+	}()
+	return nil
+}
+
+// demoIngestAt stores a summary as if it had arrived at t (the silent customer).
+func (c *Core) demoIngestAt(id string, s model.Summary, t time.Time) {
+	c.mu.Lock()
+	st := c.st[id]
+	st.Summary, st.LastSeen, st.Summaries, st.RemoteIP = &s, t.Unix(), 1, "127.0.0.1"
+	st.State, st.Since = normState(s.State), t.Unix()
+	c.saveLocked(st)
+	c.mu.Unlock()
+	_, _, _ = c.St.SyncAlerts(id, s.Alerts, t.Unix())
+}
+
+// demoBackfill writes a week of state history (with a few short outages and warnings) and
+// some ended alerts, so the state bars and the alert history are not empty.
+func (c *Core) demoBackfill(id string, cu demoCustomer, now time.Time) {
+	r := rand.New(rand.NewPCG(uint64(len(cu.name)), 7))
+	start := now.Add(-7 * 24 * time.Hour).Unix()
+	t := start
+	state := "ok"
+	_ = c.St.AddHistory(id, t, state)
+	for t < now.Unix()-3600 {
+		t += int64(1800 + r.IntN(6*3600))
+		next := "ok"
+		switch x := r.Float64(); {
+		case x < 0.08:
+			next = "offline"
+		case x < 0.35:
+			next = "warn"
+		case x < 0.42:
+			next = "crit"
+		}
+		if next == state {
+			continue
+		}
+		_ = c.St.AddHistory(id, t, next)
+		if next == "warn" || next == "crit" {
+			rid := 100000 + int64(r.IntN(900000))
+			sev := next
+			d := cu.devices[r.IntN(len(cu.devices))]
+			_, _, _ = c.St.SyncAlerts(id, []model.Alert{{ID: rid, DeviceID: "x", DeviceName: d.name, CheckName: "Arbeitsspeicher",
+				Severity: sev, Message: "Arbeitsspeicher 94 % ≥ 90 %", Started: t}}, t)
+			_, _, _ = c.St.SyncAlerts(id, nil, t+int64(600+r.IntN(5400)))
+		}
+		state = next
+		// short stretches of trouble, then back to ok
+		t += int64(300 + r.IntN(3000))
+		_ = c.St.AddHistory(id, t, "ok")
+		state = "ok"
+	}
+	if cu.silent {
+		_ = c.St.AddHistory(id, now.Add(-2*time.Hour).Unix(), "ok")
+	}
+	c.mu.Lock()
+	st := c.st[id]
+	st.State, st.Since = model.StateNew, now.Unix()
+	c.mu.Unlock()
+}

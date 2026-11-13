@@ -1,0 +1,120 @@
+# PK95 Monitoring Zentrale
+
+Ein Ort für alle PK95-Monitoring-Container: Jeder Kunden-Container ist hier eine **Instanz**. Die Zentrale zeigt
+alle Kunden, Geräte und Alarme zusammen, merkt, wenn ein Container schweigt, und leitet auf Wunsch die Alarme
+aller Kunden an eine Stelle weiter. Gleiches Design und gleiche Technik wie PK95 Monitoring: ein Go-Programm,
+SQLite, eigene Weboberfläche.
+
+```
+Kunde A: pk95monitoring ──POST /api/v1/push (Zusammenfassung alle N Min., Bearer pk95z_…)──┐
+Kunde B: pk95monitoring ──POST /api/v1/push ───────────────────────────────────────────────┤
+                                                                                           ▼
+Kunde C: pk95monitoring ◀──GET /api/v1/summary (API-Token pk95_…, jede Minute)── Zentrale ──▶ E-Mail, Telegram, ntfy, Gotify, Webhook
+```
+
+- **Push (empfohlen):** Der Container schickt seine Zusammenfassung selbst – auch hinter Firewall oder NAT beim
+  Kunden, ohne offenen Port.
+- **Abruf:** Die Zentrale holt `/api/v1/summary` vom Container. Dessen selbst signiertes Zertifikat wird per
+  SHA-256-Fingerabdruck gepinnt („Verbindung testen“ zeigt ihn an und übernimmt ihn auf Knopfdruck). Beim Abruf
+  zeigt die Zentrale zusätzlich die einzelnen Checks eines Geräts.
+
+## Was die Zentrale zeigt
+
+- **Übersicht:** Gesamtzustand, Kacheln je Zustand (Nicht erreichbar, Kritisch, Warnung, OK, Wartung, Wartet auf
+  Daten), eine Karte je Instanz nach Ordnern, offene Alarme aller Kunden, Ereignisse.
+- **Instanzen:** Tabelle mit Filter (Zustand, Ordner, Suche). Je Instanz: Geräte-Kacheln, **Zustandsbalken über
+  7 Tage** mit Erreichbarkeit (7 und 30 Tage), Geräte mit Problemen, Gerätetabelle, Alarme (aktiv und Verlauf),
+  Verbindung (Push-URL, neuer Token, Abruf-Einstellungen), Wartungsfenster, Link ins Monitoring des Kunden.
+- **Geräte:** alle Geräte aller Kunden mit Filtern (Zustand, Instanz, Typ); der Name öffnet das Gerät im
+  Monitoring des Kunden.
+- **Alarme:** nicht erreichbare Instanzen und aktive Alarme aller Kunden, nach Instanz gruppiert; Verlauf.
+- **Ereignisse:** Instanz nicht erreichbar / wieder da, Zustandswechsel, neue und beendete Alarme, Änderungen.
+
+## Benachrichtigungen
+
+Die Container benachrichtigen ihre eigenen Empfänger. Die Zentrale ergänzt, was nur sie sieht:
+
+- **Instanz nicht erreichbar** (kritisch): drei Intervalle (mindestens 5 Minuten) keine Zusammenfassung oder der
+  Abruf schlägt fehl – und „wieder erreichbar“, wenn sie zurück ist. Standardmäßig an.
+- **Alarme weiterleiten** (optional): neue Alarme und „Wieder OK“ aller Instanzen, nur kritische oder alle.
+
+Keine Benachrichtigungen für deaktivierte Instanzen, Instanzen mit „Keine Benachrichtigungen“ und während eines
+Wartungsfensters. Wege: E-Mail, Telegram, ntfy, Gotify, Webhook (derselbe Code wie in PK95 Monitoring).
+
+## Schnellstart (Docker)
+
+```bash
+cd pk95monitoring-zentrale
+# in docker-compose.yml PK95ZEN_PUBLIC_URL setzen: die Adresse, an die die Container pushen
+docker compose up -d --build
+docker compose logs pk95zentrale     # Einrichtungscode
+```
+
+Die Compose-Datei betreibt die Zentrale mit HTTP auf `127.0.0.1:8080` hinter einem Reverse Proxy mit gültigem
+Zertifikat – **empfohlen**, denn die Container prüfen beim Push das Zertifikat der Zentrale (ein selbst
+signiertes lehnen sie ab). Beispiel mit Caddy:
+
+```
+zentrale.example.de {
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+Ohne Proxy: `PK95ZEN_NO_TLS`/`PK95ZEN_LISTEN` entfernen, `8443:8443` veröffentlichen und ein eigenes Zertifikat als
+`cert.pem`/`key.pem` nach `/data` legen (sonst entsteht ein selbst signiertes – reicht für Browser und Abruf,
+nicht für Push).
+
+## Kunden anbinden
+
+**Push:** Zentrale → *Instanz hinzufügen* → „Push vom Container“. Der Dialog zeigt URL und Token (nur einmal). Im
+PK95 Monitoring des Kunden unter *Einstellungen → Schnittstellen → Zentrale* „Zusammenfassung an die Zentrale
+senden“ einschalten, URL (`https://zentrale.example.de/api/v1/push`), Token und Intervall eintragen. Bleibt der
+Name leer, wird er mit der ersten Zusammenfassung aus dem Container übernommen.
+
+**Abruf:** Im PK95 Monitoring des Kunden unter *Einstellungen → Schnittstellen* einen API-Token erstellen.
+Zentrale → *Instanz hinzufügen* → „Abruf durch die Zentrale“: Adresse des Containers
+(`https://monitor.kunde.de:8443`), API-Token, „Verbindung testen“, bei selbst signiertem Zertifikat den
+Fingerabdruck übernehmen.
+
+## Umgebungsvariablen
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `PK95ZEN_LISTEN` | `:8443` | HTTPS-Port (HTTP mit `PK95ZEN_NO_TLS`) |
+| `PK95ZEN_DATA_DIR` | `/data` | Datenbank `pk95zentrale.db`, `cert.pem`/`key.pem`, `setup-code` |
+| `PK95ZEN_PUBLIC_URL` | `` | Adresse der Zentrale (Push-URL); gewinnt gegen die Einstellung; leer = Einstellung, sonst aus dem Browser |
+| `PK95ZEN_NAME` | `` | Name der Zentrale (Leiste, Benachrichtigungen); gewinnt gegen die Einstellung |
+| `PK95ZEN_NO_TLS` | `` | `1` = HTTP hinter einem Reverse Proxy |
+| `PK95ZEN_DEMO` | `` | `1` = simulierte Kunden-Container |
+
+## Schnittstelle
+
+Sitzungs-API der Oberfläche (Cookie, ändernde Anfragen brauchen `X-PK95: 1`): `/api/overview`,
+`/api/instances[/{id}]`, `/api/instances/probe`, `/api/instances/{id}/token|pull|maintenance|timeline|devices/{dev}`,
+`/api/devices`, `/api/alerts`, `/api/events`, `/api/settings`, `/api/system`.
+
+Push-Endpunkt für die Container: `POST /api/v1/push` mit `Authorization: Bearer pk95z_…` und der Zusammenfassung
+von PK95 Monitoring (`model.Summary`, bis 16 MB). Antworten: `200 {"ok":true}`, `401` (Token unbekannt), `403`
+(Instanz deaktiviert), `422` (keine Zusammenfassung), `429` (10 Fehlversuche in 15 Minuten von einer Adresse).
+
+## Zustände einer Instanz
+
+| Zustand | Bedeutung |
+|---|---|
+| OK / Warnung / Kritisch / Unbekannt | schlechtester Gerätezustand, den der Container meldet |
+| Nicht erreichbar | 3 Intervalle (≥ 5 Min.) keine Zusammenfassung oder Abruf fehlgeschlagen (vor den ersten Daten bzw. wenn veraltet) |
+| Wartet auf Daten | angelegt, noch keine Zusammenfassung |
+| Wartung | Wartungsfenster: wird angezeigt, keine Benachrichtigungen |
+| Deaktiviert | kein Abruf, Push wird abgelehnt, zählt nicht mit |
+
+Zustandsverlauf, beendete Alarme und Ereignisse bleiben 90 Tage (einstellbar).
+
+## Entwicklung
+
+```bash
+make test        # go test -race ./...
+make check       # vet, gofmt, node --check web/app.js
+make demo        # http://127.0.0.1:18097, Einrichtungscode in data/demo/setup-code
+```
+
+Sicherung: Alles liegt im Volume `/data` (Container stoppen, Volume kopieren).

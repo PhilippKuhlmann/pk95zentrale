@@ -1,0 +1,158 @@
+// Package app wires store, core, API and web UI together and runs the HTTP(S) server.
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log"
+	"math/big"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"pk95zentrale/internal/api"
+	"pk95zentrale/internal/core"
+	"pk95zentrale/internal/store"
+	"pk95zentrale/web"
+)
+
+// Config is the runtime configuration (from the environment, see README).
+type Config struct {
+	Version   string
+	Listen    string // HTTPS listener (HTTP with NoTLS)
+	DataDir   string
+	PublicURL string // address of the Zentrale ("" = setting, else from the request)
+	Name      string // name of the Zentrale (wins over the setting)
+	Demo      bool   // simulated customer containers
+	NoTLS     bool   // plain HTTP behind a reverse proxy
+}
+
+// Run starts everything and blocks until ctx is done.
+func Run(ctx context.Context, cfg Config) error {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return err
+	}
+	st, err := store.Open(filepath.Join(cfg.DataDir, "pk95zentrale.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	c, err := core.New(st, core.Options{Version: cfg.Version, DataDir: cfg.DataDir, PublicURL: cfg.PublicURL, Name: cfg.Name, Demo: cfg.Demo})
+	if err != nil {
+		return err
+	}
+	if err := ensureSetupCode(st, cfg.DataDir); err != nil {
+		return err
+	}
+
+	opt := api.Options{Secure: !cfg.NoTLS}
+	var tlsCfg *tls.Config
+	if !cfg.NoTLS {
+		cert, err := loadOrCreateCert(cfg.DataDir, publicHost(cfg.PublicURL))
+		if err != nil {
+			return fmt.Errorf("certificate: %w", err)
+		}
+		info := certInfo(cert)
+		opt.Fingerprint, opt.Trusted = info.fingerprint, info.trusted
+		tlsCfg = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		log.Printf("certificate SHA-256 fingerprint %s (trusted by system CAs: %v)", info.fingerprint, info.trusted)
+	}
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	if cfg.Demo {
+		if err := c.StartDemo(runCtx); err != nil {
+			return fmt.Errorf("demo: %w", err)
+		}
+	}
+	coreDone := make(chan struct{})
+	go func() {
+		defer close(coreDone)
+		c.Run(runCtx)
+	}()
+
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           api.New(c, web.FS, opt),
+		TLSConfig:         tlsCfg,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       2 * time.Minute,
+		WriteTimeout:      2 * time.Minute,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+	errc := make(chan error, 1)
+	go func() {
+		if cfg.NoTLS {
+			errc <- srv.ListenAndServe()
+		} else {
+			errc <- srv.ListenAndServeTLS("", "")
+		}
+	}()
+	scheme := "https"
+	if cfg.NoTLS {
+		scheme = "http"
+	}
+	log.Printf("PK95 Monitoring Zentrale %s listening on %s (%s, data: %s, demo: %v)", cfg.Version, cfg.Listen, scheme, cfg.DataDir, cfg.Demo)
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			runErr = err
+		}
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil && runErr == nil {
+		runErr = err
+	}
+	cancelRun()
+	select {
+	case <-coreDone:
+	case <-time.After(15 * time.Second):
+		log.Printf("core did not stop within 15 s")
+	}
+	return runErr
+}
+
+// ensureSetupCode writes a one-time code while no account exists and logs it.
+func ensureSetupCode(st *store.Store, dataDir string) error {
+	path := api.SetupCodePath(dataDir)
+	n, err := st.UserCount()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		_ = os.Remove(path)
+		return nil
+	}
+	code := ""
+	if b, err := os.ReadFile(path); err == nil {
+		code = strings.TrimSpace(string(b))
+	}
+	if code == "" {
+		code = newSetupCode()
+		if err := os.WriteFile(path, []byte(code+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
+	log.Printf("setup code: %s (also in %s)", code, path)
+	return nil
+}
+
+func newSetupCode() string {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	buf := make([]byte, 8)
+	for i := range buf {
+		n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+		buf[i] = alphabet[n.Int64()]
+	}
+	return string(buf[:4]) + "-" + string(buf[4:])
+}

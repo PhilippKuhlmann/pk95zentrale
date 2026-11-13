@@ -1,0 +1,15 @@
+.git
+.github
+.claude
+**/.DS_Store
+data
+dist
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.pem
+**/*.test
+/pk95zentrale
+docker-compose.yml
+.env
+.env.*

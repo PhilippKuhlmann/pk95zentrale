@@ -1,0 +1,113 @@
+// Package model holds the shared types of the Zentrale: the summary every PK95 Monitoring
+// container sends (or serves at /api/v1/summary) and the Zentrale's own objects.
+//
+// Summary, DeviceSummary and Alert mirror pk95monitoring/internal/model exactly (same JSON
+// keys); they are the contract between the containers and the Zentrale.
+package model
+
+// ---- contract with the PK95 Monitoring containers ----
+
+// Summary is pushed by a container (POST /api/v1/push) or fetched from its
+// GET /api/v1/summary.
+type Summary struct {
+	Instance string          `json:"instance"` // name of the installation (customer)
+	Version  string          `json:"version"`
+	URL      string          `json:"url"`
+	Time     int64           `json:"time"`
+	State    string          `json:"state"`  // worst device state: ok, warn, crit, unknown
+	Counts   map[string]int  `json:"counts"` // ok, warn, crit, unknown, maintenance, disabled
+	Devices  []DeviceSummary `json:"devices"`
+	Alerts   []Alert         `json:"alerts"` // active alerts
+}
+
+// DeviceSummary is one device of a container.
+type DeviceSummary struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Type        string         `json:"type"`
+	Group       string         `json:"group"`
+	Host        string         `json:"host"`
+	Enabled     bool           `json:"enabled"`
+	Maintenance bool           `json:"maintenance"`
+	State       string         `json:"state"`
+	Message     string         `json:"message"`
+	LastSeen    int64          `json:"last_seen"`
+	Checks      map[string]int `json:"checks"` // count per state
+}
+
+// Alert is an alert of a container (active while Ended is 0).
+type Alert struct {
+	ID         int64  `json:"id"`
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	CheckKey   string `json:"check_key"`
+	CheckName  string `json:"check_name"`
+	Severity   string `json:"severity"` // warn or crit
+	Message    string `json:"message"`
+	Started    int64  `json:"started"`
+	Ended      int64  `json:"ended,omitempty"`
+	AckedBy    string `json:"acked_by,omitempty"`
+	AckedAt    int64  `json:"acked_at,omitempty"`
+}
+
+// ---- Zentrale ----
+
+// Instance modes.
+const (
+	ModePush = "push" // the container posts its summary to the Zentrale
+	ModePull = "pull" // the Zentrale fetches /api/v1/summary from the container
+)
+
+// Instance states. Besides the container's own state (ok, warn, crit, unknown) an instance
+// is "offline" when no summary arrived in time (push) or the container cannot be reached
+// (pull), "new" before the first summary, "disabled" when switched off and "maintenance"
+// during a maintenance window.
+const (
+	StateOK          = "ok"
+	StateWarn        = "warn"
+	StateCrit        = "crit"
+	StateUnknown     = "unknown"
+	StateOffline     = "offline"
+	StateNew         = "new"
+	StateDisabled    = "disabled"
+	StateMaintenance = "maintenance"
+)
+
+// Instance is one PK95 Monitoring container known to the Zentrale.
+type Instance struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`  // display name (default: the container's instance name)
+	Group    string `json:"group"` // folder, "/" separates levels
+	Notes    string `json:"notes"`
+	Mode     string `json:"mode"`     // push or pull
+	Interval int    `json:"interval"` // minutes between two summaries (push: as set in the container)
+	Enabled  bool   `json:"enabled"`
+	// NoAlerts: the Zentrale does not notify about this instance (offline, alerts).
+	NoAlerts         bool  `json:"no_alerts"`
+	MaintenanceUntil int64 `json:"maintenance_until"`
+
+	// Push: SHA-256 of the push token (the plain token is shown once).
+	TokenHash   string `json:"token_hash,omitempty"`
+	TokenPrefix string `json:"token_prefix,omitempty"`
+
+	// Pull: base URL of the container and its API token (pk95_…).
+	URL         string `json:"url"`
+	APIToken    string `json:"api_token,omitempty"`
+	Fingerprint string `json:"fingerprint"` // SHA-256 of the container's certificate (AA:BB:…), "" = system CAs
+	Insecure    bool   `json:"insecure"`    // accept any certificate (not recommended)
+
+	Created int64 `json:"created"`
+}
+
+// InstanceStatus is the runtime state of an instance, persisted with the last summary.
+type InstanceStatus struct {
+	ID        string   `json:"id"`
+	State     string   `json:"state"`     // see the State constants
+	Since     int64    `json:"since"`     // state unchanged since
+	LastSeen  int64    `json:"last_seen"` // last summary received
+	LastTry   int64    `json:"last_try"`  // last pull attempt
+	Error     string   `json:"error"`     // last pull problem ("" = fine)
+	RemoteIP  string   `json:"remote_ip"` // sender of the last push
+	Summaries int64    `json:"summaries"` // number of summaries received
+	Summary   *Summary `json:"summary"`   // last summary (nil before the first one)
+}
