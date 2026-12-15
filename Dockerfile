@@ -37,10 +37,15 @@ RUN apk add --no-cache ca-certificates tzdata \
 COPY --from=build /out/pk95zentrale /usr/local/bin/pk95zentrale
 
 # Health check: GET /api/session on the local listener (HTTPS with the usually self-signed
-# certificate, or HTTP with PK95ZEN_NO_TLS).
+# certificate, or HTTP with PK95ZEN_NO_TLS). The public demo (PK95_DEMO) serves HTTP on :8080.
 COPY --chmod=0755 <<'EOF' /usr/local/bin/pk95zentrale-healthcheck
 #!/bin/sh
-listen="${PK95ZEN_LISTEN:-:8443}"
+demo=
+case "$(printf '%s' "$PK95_DEMO" | tr -d ' ' | tr 'A-Z' 'a-z')" in
+1 | true | yes | on) demo=1 ;;
+esac
+listen="${PK95ZEN_LISTEN:-${demo:+:8080}}"
+listen="${listen:-:8443}"
 port="${listen##*:}"
 host="${listen%:*}"
 case "$host" in
@@ -50,11 +55,12 @@ scheme=https
 case "$(printf '%s' "$PK95ZEN_NO_TLS" | tr -d ' ' | tr 'A-Z' 'a-z')" in
 1 | true | yes | on) scheme=http ;;
 esac
+[ -z "$demo" ] || scheme=http
 exec wget -q -T 5 --no-check-certificate -O /dev/null "${scheme}://${host}:${port}/api/session"
 EOF
 
-ENV PK95ZEN_LISTEN=":8443" \
-	PK95ZEN_DATA_DIR="/data" \
+# PK95ZEN_LISTEN has no default here: the program takes :8443, or :8080 in the public demo.
+ENV PK95ZEN_DATA_DIR="/data" \
 	PK95ZEN_PUBLIC_URL="" \
 	PK95ZEN_NAME="" \
 	PK95ZEN_DEMO="" \
@@ -62,7 +68,7 @@ ENV PK95ZEN_LISTEN=":8443" \
 
 USER 10001:10001
 VOLUME ["/data"]
-EXPOSE 8443
+EXPOSE 8443 8080
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
 	CMD ["/usr/local/bin/pk95zentrale-healthcheck"]
 ENTRYPOINT ["/usr/local/bin/pk95zentrale"]

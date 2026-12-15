@@ -1,0 +1,172 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"testing"
+	"time"
+
+	"pk95zentrale/internal/model"
+	"pk95zentrale/internal/store"
+)
+
+// blockOutside records every connection and DNS lookup instead of making it.
+func blockOutside(t *testing.T) (seen func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var list []string
+	dial := func(_ context.Context, network, addr string) (net.Conn, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		list = append(list, network+" "+addr)
+		return nil, errors.New("blocked by the test")
+	}
+	tr, res := http.DefaultTransport, net.DefaultResolver
+	http.DefaultTransport = &http.Transport{DialContext: dial}
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial}
+	t.Cleanup(func() { http.DefaultTransport, net.DefaultResolver = tr, res })
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), list...)
+	}
+}
+
+func newPublicDemo(t *testing.T) (*Core, *time.Time) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "z.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	c, err := New(st, Options{Version: "test", Demo: true, PublicDemo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	c.Now = func() time.Time { return now }
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := c.StartDemo(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return c, &now
+}
+
+func TestPublicDemoOpensNoConnection(t *testing.T) {
+	seen := blockOutside(t)
+	c, now := newPublicDemo(t)
+	if s := c.Settings(); !channelsOn(s.Notify) {
+		t.Fatal("the sample settings should have a notification channel switched on")
+	}
+	for range 10 { // pulls, instances going offline, notifications
+		*now = now.Add(2 * time.Minute)
+		c.Tick(context.Background())
+		c.pullWG.Wait()
+	}
+	if err := c.TestNotify(context.Background(), c.Settings().Notify); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range c.Rows() {
+		in, _ := c.Instance(r.ID)
+		in.URL = "https://monitor.muster.example"
+		c.Probe(context.Background(), in)
+	}
+	c.WaitNotify()
+	if got := seen(); len(got) != 0 {
+		t.Fatalf("connections: %v", got)
+	}
+	// The guard itself works: the real client would have been noticed.
+	var v any
+	_ = apiGet(context.Background(), model.Instance{URL: demoDeadURL, APIToken: "x"}, "/api/v1/summary", &v, nil)
+	if len(seen()) == 0 {
+		t.Fatal("blockOutside does not see connections")
+	}
+}
+
+func TestPublicDemoUsesExampleAddressesOnly(t *testing.T) {
+	ok := regexp.MustCompile(`^(192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+|[a-z0-9.-]+\.example)$`)
+	for _, cu := range publicCustomers() {
+		if !ok.MatchString(hostOf(cu.url)) {
+			t.Errorf("%s: %s", cu.name, cu.url)
+		}
+		for _, d := range cu.devices {
+			if !ok.MatchString(d.host) {
+				t.Errorf("%s/%s: %s", cu.name, d.name, d.host)
+			}
+		}
+	}
+}
+
+func TestPublicDemoLooksLivedIn(t *testing.T) {
+	c, nowp := newPublicDemo(t)
+	ctx, now := context.Background(), nowp.Unix()
+	states := map[string]bool{}
+	for _, r := range c.Rows() {
+		states[r.State] = true
+		in, _ := c.Instance(r.ID)
+		if in.Name == demoDeadCustomer {
+			continue
+		}
+		segs, err := c.Timeline(ctx, r.ID, now-7*86400)
+		if err != nil || len(segs) < 3 || segs[0].From > now-7*86400+60 {
+			t.Errorf("%s: week of history missing: %v %v", r.Name, segs, err)
+		}
+		if a := Availability(segs); a < 90 {
+			t.Errorf("%s: availability %v", r.Name, a)
+		}
+		if segs[len(segs)-1].State != r.Raw {
+			t.Errorf("%s: bar ends with %s, state is %s", r.Name, segs[len(segs)-1].State, r.Raw)
+		}
+	}
+	for _, s := range []string{model.StateOffline, model.StateCrit, model.StateMaintenance} {
+		if !states[s] {
+			t.Errorf("no instance is %s: %v", s, states)
+		}
+	}
+	events, err := c.St.Events(ctx, store.EventQuery{Limit: 10000})
+	if err != nil || len(events) < 100 {
+		t.Fatalf("%d events, %v", len(events), err)
+	}
+	for i, e := range events {
+		if e.TS > now || (i > 0 && e.TS > events[i-1].TS) {
+			t.Fatalf("event %d out of order: %+v", i, e)
+		}
+	}
+	alerts, err := c.St.Alerts(ctx, store.AlertQuery{Limit: 10000})
+	if err != nil || len(alerts) < 50 {
+		t.Fatalf("%d alerts, %v", len(alerts), err)
+	}
+}
+
+func TestPublicDemoShowsChecks(t *testing.T) {
+	c, _ := newPublicDemo(t)
+	for _, d := range c.Devices() {
+		if !d.Pull {
+			continue
+		}
+		raw, err := c.RemoteDevice(context.Background(), d.InstanceID, d.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v struct{ Checks []demoCheck }
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		n := map[string]int{}
+		for _, x := range v.Checks {
+			n[x.State]++
+		}
+		for k, want := range d.Checks {
+			if n[k] != want {
+				t.Errorf("%s: %d checks %s, summary says %d", d.Name, n[k], k, want)
+			}
+		}
+	}
+}

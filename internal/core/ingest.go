@@ -141,7 +141,7 @@ func (c *Core) pull(ctx context.Context, in model.Instance) {
 	c.mu.Unlock()
 	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	s, _, err := FetchSummary(pctx, in)
+	s, _, err := c.fetchSummary(pctx, in)
 	if ctx.Err() != nil {
 		return
 	}
@@ -276,11 +276,11 @@ func friendlyNetErr(err error) error {
 	return fmt.Errorf("Container nicht erreichbar: %s", msg)
 }
 
-// FetchSummary fetches GET /api/v1/summary of a pull instance.
-func FetchSummary(ctx context.Context, in model.Instance) (model.Summary, CertInfo, error) {
+// fetchSummary fetches GET /api/v1/summary of a pull instance.
+func (c *Core) fetchSummary(ctx context.Context, in model.Instance) (model.Summary, CertInfo, error) {
 	var s model.Summary
 	var cert CertInfo
-	if err := apiGet(ctx, in, "/api/v1/summary", &s, &cert); err != nil {
+	if err := c.get(ctx, in, "/api/v1/summary", &s, &cert); err != nil {
 		return s, cert, err
 	}
 	return s, cert, ValidateSummary(&s)
@@ -313,7 +313,7 @@ func (c *Core) Probe(ctx context.Context, in model.Instance) ProbeResult {
 	if !validHTTPURL(in.URL) {
 		return ProbeResult{Error: "Adresse mit https:// angeben."}
 	}
-	s, cert, err := FetchSummary(ctx, in)
+	s, cert, err := c.fetchSummary(ctx, in)
 	r := ProbeResult{}
 	if cert.Fingerprint != "" {
 		r.Cert = &cert
@@ -336,7 +336,7 @@ func (c *Core) RemoteDevice(ctx context.Context, instanceID, deviceID string) (j
 		return nil, errors.New("Details zu Checks gibt es nur bei Instanzen, die die Zentrale abruft. Bei Push: im Monitoring des Kunden öffnen.")
 	}
 	var raw json.RawMessage
-	if err := apiGet(ctx, in, "/api/v1/devices/"+url.PathEscape(deviceID), &raw, nil); err != nil {
+	if err := c.get(ctx, in, "/api/v1/devices/"+url.PathEscape(deviceID), &raw, nil); err != nil {
 		return nil, err
 	}
 	return raw, nil

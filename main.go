@@ -16,14 +16,22 @@ import (
 var version = "dev"
 
 func main() {
+	publicDemo, listen := flag("PK95_DEMO"), ":8443"
+	if publicDemo {
+		listen = ":8080" // plain HTTP behind the proxy of the demo server
+	}
 	cfg := app.Config{
 		Version:   version,
-		Listen:    env("PK95ZEN_LISTEN", ":8443"),
+		Listen:    env("PK95ZEN_LISTEN", listen),
 		DataDir:   env("PK95ZEN_DATA_DIR", "/data"),
 		PublicURL: strings.TrimSpace(os.Getenv("PK95ZEN_PUBLIC_URL")),
 		Name:      strings.TrimSpace(os.Getenv("PK95ZEN_NAME")),
 		Demo:      flag("PK95ZEN_DEMO"),
 		NoTLS:     flag("PK95ZEN_NO_TLS"),
+
+		PublicDemo:        publicDemo,
+		DemoMonitoringURL: strings.TrimSpace(os.Getenv("PK95_DEMO_MONITORING_URL")),
+		TrustedProxies:    os.Getenv("PK95_TRUSTED_PROXIES"),
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -33,7 +41,7 @@ func main() {
 }
 
 func env(key, def string) string {
-	if v, ok := os.LookupEnv(key); ok {
+	if v := os.Getenv(key); v != "" {
 		return v
 	}
 	return def

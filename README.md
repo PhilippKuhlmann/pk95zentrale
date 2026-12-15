@@ -80,12 +80,15 @@ Fingerabdruck übernehmen.
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
-| `PK95ZEN_LISTEN` | `:8443` | HTTPS-Port (HTTP mit `PK95ZEN_NO_TLS`) |
+| `PK95ZEN_LISTEN` | `:8443` | HTTPS-Port (HTTP mit `PK95ZEN_NO_TLS`); mit `PK95_DEMO` `:8080` und immer HTTP |
 | `PK95ZEN_DATA_DIR` | `/data` | Datenbank `pk95zentrale.db`, `cert.pem`/`key.pem`, `setup-code` |
 | `PK95ZEN_PUBLIC_URL` | `` | Adresse der Zentrale (Push-URL); gewinnt gegen die Einstellung; leer = Einstellung, sonst aus dem Browser |
 | `PK95ZEN_NAME` | `` | Name der Zentrale (Leiste, Benachrichtigungen); gewinnt gegen die Einstellung |
 | `PK95ZEN_NO_TLS` | `` | `1` = HTTP hinter einem Reverse Proxy |
-| `PK95ZEN_DEMO` | `` | `1` = simulierte Kunden-Container |
+| `PK95ZEN_DEMO` | `` | `1` = simulierte Kunden-Container für die Entwicklung (Daten bleiben, Ändern erlaubt) |
+| `PK95_DEMO` | `` | `1` = öffentliche Demo, nur ansehen (siehe „Demo“) |
+| `PK95_DEMO_MONITORING_URL` | `` | nur in der öffentlichen Demo: Ziel der Links ins Monitoring eines Kunden; leer = keine Links |
+| `PK95_TRUSTED_PROXIES` | `` | Adressen und CIDR-Bereiche mit Komma, deren `X-Forwarded-*` zählt; leer = jeder Absender mit privater Adresse |
 
 ## Schnittstelle
 
@@ -109,12 +112,38 @@ von PK95 Monitoring (`model.Summary`, bis 16 MB). Antworten: `200 {"ok":true}`, 
 
 Zustandsverlauf, beendete Alarme und Ereignisse bleiben 90 Tage (einstellbar).
 
+## Demo
+
+`PK95_DEMO=1` startet die öffentliche Demo: Besucher können alles ansehen, aber nichts ändern.
+
+```bash
+docker run --rm -p 8080:8080 -e PK95_DEMO=1 pk95zentrale:latest     # http://localhost:8080
+```
+
+Anmeldung: Benutzer `demo`, Passwort `pk95-demo-2026` (steht auch auf der Anmeldeseite).
+
+- **Beispieldaten:** neun erfundene Kunden mit Verlauf über 30 Tage, bei jedem Start neu in einem temporären
+  Verzeichnis. `/data` wird nicht benutzt, ein Einrichtungscode ist nicht nötig. Die Adressen stammen aus den
+  Beispielbereichen (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `.example`).
+- **Nur lesen:** Vor allen Routen liegt eine Sperre (`internal/api/demo.go`). Alles außer Lesen, An- und Abmelden
+  antwortet `403 {"error":"In der Demo nicht möglich."}`, auch der Push-Endpunkt und „Verbindung testen“. Neue
+  Schreibrouten sind damit automatisch gesperrt.
+- **Keine Verbindung nach außen:** Abrufe beantwortet die Simulation, Benachrichtigungen werden verworfen. Links
+  ins Monitoring der erfundenen Kunden gibt es nicht; mit `PK95_DEMO_MONITORING_URL` führen sie alle auf diese
+  Adresse.
+- **Hinter einem Proxy:** Die Demo spricht HTTP auf Port 8080, TLS übernimmt der Proxy. `PK95_TRUSTED_PROXIES` auf
+  dessen Adresse setzen, damit die Anmeldesperre (10 Fehlversuche in 15 Minuten) je Besucher zählt und nicht alle
+  gemeinsam aussperrt.
+
+`PK95ZEN_PUBLIC_URL`, `PK95ZEN_NAME` und `PK95ZEN_DATA_DIR` wirken in der öffentlichen Demo nicht.
+
 ## Entwicklung
 
 ```bash
 make test        # go test -race ./...
 make check       # vet, gofmt, node --check web/app.js
 make demo        # http://127.0.0.1:18097, Einrichtungscode in data/demo/setup-code
+PK95_DEMO=1 go run .   # öffentliche Demo auf http://127.0.0.1:8080
 ```
 
 Sicherung: Alles liegt im Volume `/data` (Container stoppen, Volume kopieren).

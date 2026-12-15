@@ -1179,7 +1179,6 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 /* tiles that are buttons (instance page: filter the device list) */
 button.tile { font: inherit; text-align: left; cursor: pointer; width: 100%; }
 button.tile:hover { border-color: var(--c300); box-shadow: var(--shadow-lg); }
-.tiles.six { margin: 0 0 12px; }
 /* instance cards (Übersicht) */
 .dev-card.st-unknown { border-left-color: var(--faint); }
 .inst-card .dc-msg { -webkit-line-clamp: 3; }
@@ -1190,6 +1189,13 @@ button.tile:hover { border-color: var(--c300); box-shadow: var(--shadow-lg); }
 .cb-gray { background: var(--faint); } .cb-blue { background: var(--c500); }
 .inst-table td.bar-cell { min-width: 150px; }
 .inst-table .t-sub, .dev-table .t-sub { max-width: 520px; overflow-wrap: anywhere; }
+/* public demo: banner on every page, login shown on the login page */
+.demo-banner, .demo-login { border: 1px solid var(--c200); border-radius: var(--r-lg); background: var(--c50); color: var(--c800); font-size: 14px; }
+.demo-banner { display: flex; align-items: center; gap: 8px; margin: 12px 12px 0; padding: 8px 12px; }
+.demo-banner .icon { width: 16px; height: 16px; flex: none; }
+.demo-login { margin: 0 0 20px; padding: 8px 12px; }
+:root[data-theme="dark"] .demo-banner, :root[data-theme="dark"] .demo-login { border-color: var(--c900); background: var(--c950); color: var(--c200); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .demo-banner, :root:not([data-theme="light"]) .demo-login { border-color: var(--c900); background: var(--c950); color: var(--c200); } }
 /* state timeline of an instance (7 days) */
 .tl { position: relative; padding: 4px 0 22px; }
 .tl-bar { position: relative; height: 22px; border-radius: var(--r); background: var(--line); overflow: hidden; }

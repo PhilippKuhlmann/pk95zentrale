@@ -208,6 +208,8 @@ const DEL = (p) => api("DELETE", p);
 // ---------- toasts ----------
 function toast(text, kind = "ok") {
   const box = document.getElementById("toasts");
+  // a modal dialog covers everything outside it: show the toast inside (openDialog moves it back)
+  (qsa("dialog[open]").pop() || document.body).appendChild(box);
   const el = document.createElement("div");
   el.className = "toast " + (kind === "error" ? "error" : "");
   el.setAttribute("role", kind === "error" ? "alert" : "status");
@@ -224,7 +226,11 @@ function openDialog(html, cls = "") {
   d.className = cls;
   d.innerHTML = html;
   document.body.appendChild(d);
-  d.addEventListener("close", () => setTimeout(() => d.remove(), 0));
+  d.addEventListener("close", () => {
+    const t = qs("#toasts", d);
+    if (t) document.body.appendChild(t);
+    setTimeout(() => d.remove(), 0);
+  });
   d.addEventListener("click", (e) => { if (e.target === d && !d.dataset.busy) d.close(); });
   d.showModal();
   return d;
@@ -292,6 +298,7 @@ function showErrors(root, err) {
   const box = qs(".form-error", root);
   if (box) { box.hidden = true; box.textContent = ""; }
   if (!err) return;
+  if (err.status === 403) { toastErr(err); return; } // refused as a whole, nothing to correct in the form
   let shown = false;
   if (err.fields) {
     for (const [k, msg] of Object.entries(err.fields)) {
@@ -409,11 +416,14 @@ function countBar(c) {
   return `<div class="cbar" title="${esc(title)}" role="img" aria-label="${esc(title || "Keine Geräte")}">${parts.map(([, t, n]) => `<span class="cb-${t}" style="width:${(100 * n / sum).toFixed(2)}%"></span>`).join("")}</div>`;
 }
 
+// monUrl: address of an instance's PK95 Monitoring UI for links. In the public demo the customers
+// are made up, so links lead to the configured monitoring demo or are left out ("").
+const monUrl = (url) => (state.pub ? state.pub.monitoring_url : url) || "";
 // containerLink: link into the PK95 Monitoring UI of an instance (new tab).
-const containerLink = (url, path, html, cls = "") => (url ? `<a class="${cls}" href="${esc(url.replace(/\/+$/, "") + (path || "/"))}" target="_blank" rel="noopener noreferrer">${html}</a>` : html);
+const containerLink = (to, path, html, cls = "", url = monUrl(to)) => (url ? `<a class="${cls}" href="${esc(url.replace(/\/+$/, "") + (state.pub ? "/" : path || "/"))}" target="_blank" rel="noopener noreferrer">${html}</a>` : cls ? `<span class="${cls}">${html}</span>` : html);
 
 // ---------- state, router ----------
-const state = { user: null, setup: false, version: "", name: "", demo: false, ov: null, ovAt: 0 };
+const state = { user: null, setup: false, version: "", name: "", demo: false, pub: null, ov: null, ovAt: 0 };
 let pageTimer = null;
 let pageToken = 0;
 
@@ -481,7 +491,7 @@ function shell() {
       </ul>
       <a href="/settings" data-go class="side-foot" style="text-decoration:none">PK95 Zentrale v${esc(state.version)}</a>
     </aside>
-    <main><div class="wrap" id="page"></div></main>`;
+    <main>${state.pub ? `<div class="demo-banner" role="note">${icon("info")}<span><b>Demo</b>: Alle Daten sind Beispieldaten, nichts davon ist echt. Du kannst alles ansehen, Speichern und Ändern ist gesperrt.</span></div>` : ""}<div class="wrap" id="page"></div></main>`;
   qs("[data-menu]").onclick = () => document.body.classList.toggle("menu-open");
   qs("[data-scrim]").onclick = () => document.body.classList.remove("menu-open");
   qs("[data-collapse]").onclick = () => {
@@ -553,7 +563,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.version = s.version || ""; state.user = s.user || null; state.demo = !!s.demo;
+      state.setup = s.setup; state.version = s.version || ""; state.user = s.user || null; state.demo = !!s.demo; state.pub = s.public_demo || null;
       setName(s.name);
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
@@ -601,6 +611,7 @@ function sheet(title, body, foot) {
 }
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
+      ${state.pub ? `<p class="demo-login">Demo-Modus: Benutzer <b>${esc(state.pub.user)}</b>, Passwort <b>${esc(state.pub.password)}</b></p>` : ""}
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
@@ -805,7 +816,7 @@ PAGES["/instances"] = async (el, token) => {
   };
   const load = async () => { const r = await GET("/api/instances"); if (token !== pageToken) return; rows = r.instances || []; draw(); };
   el.innerHTML = pageHead("Instanzen", "Jeder PK95-Monitoring-Container eines Kunden. Push: der Container meldet sich selbst. Abruf: die Zentrale fragt seine API ab.", `<button class="btn" type="button" data-add>${icon("plus")} Instanz hinzufügen</button>`) +
-    `<div class="filters toolbar flex" style="margin:0 0 12px"><input type="search" data-q placeholder="Suchen …" aria-label="Suchen" value="${esc(f.q)}">
+    `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-q placeholder="Suchen …" aria-label="Suchen" value="${esc(f.q)}">
       <select data-ssel aria-label="Zustand">${IFILTERS.map(([v, l]) => `<option value="${v}" ${v === f.state ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select data-gsel aria-label="Ordner"></select></div><div data-list>${loadingPanel()}</div>`;
   qs("[data-add]", el).onclick = () => instanceForm(null);
@@ -953,7 +964,7 @@ PAGES["/instances/:id"] = async (el, token) => {
     const { instance: inst, row: r, status: st } = data;
     const sum = st.summary || null;
     const actions = [
-      r.url ? `<a class="btn gray" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${icon("external")} Monitoring öffnen</a>` : "",
+      monUrl(r.url) ? containerLink(r.url, "/", `${icon("external")} Monitoring öffnen`, "btn gray") : "",
       inst.mode === "pull" ? `<button class="btn gray" type="button" data-pull>${icon("refresh")} Jetzt abrufen</button>` : "",
       `<button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>`,
       `<button class="btn" type="button" data-edit>${icon("pencil")} Bearbeiten</button>`,
@@ -1006,9 +1017,9 @@ PAGES["/instances/:id"] = async (el, token) => {
   const paneDevices = (pane, r, sum) => {
     if (!sum) { pane.innerHTML = empty("Noch keine Daten", "Die Geräte erscheinen mit der ersten Zusammenfassung.", "", "server"); return; }
     const pull = data.instance.mode === "pull";
-    pane.innerHTML = `<div class="filters toolbar flex" style="margin:0 0 12px"><input type="search" data-dq placeholder="Gerät suchen …" aria-label="Gerät suchen" value="${esc(devFilter.q)}">
+    pane.innerHTML = `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-dq placeholder="Gerät suchen …" aria-label="Gerät suchen" value="${esc(devFilter.q)}">
         <select data-dst aria-label="Zustand"><option value="">Alle Zustände</option>${Object.entries(STATES).map(([k, [l]]) => `<option value="${k}" ${devFilter.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-        <span class="muted small">${pull ? "Zeile anklicken: Checks des Geräts vom Container abrufen." : "Gerätename öffnet die Seite im Monitoring des Kunden."}</span></div><div data-dlist></div>`;
+        <span class="muted small">${pull ? "Zeile anklicken: Checks des Geräts vom Container abrufen." : monUrl(r.url) ? "Gerätename öffnet die Seite im Monitoring des Kunden." : ""}</span></div><div data-dlist></div>`;
     const drawList = () => {
       const q = devFilter.q.trim().toLowerCase();
       const list = (sum.devices || []).filter((d) => (!devFilter.state || devState(d) === devFilter.state) && (!q || [d.name, d.host, d.group, d.message].some((x) => String(x || "").toLowerCase().includes(q))))
@@ -1037,7 +1048,7 @@ PAGES["/instances/:id"] = async (el, token) => {
   const paneAlerts = (pane, r) => {
     const list = data.alerts || [];
     const active = list.filter((a) => !a.ended), ended = list.filter((a) => a.ended);
-    pane.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Aktive Alarme <span class="muted small">${active.length}</span></div>${r.url ? containerLink(r.url, "/alerts", `${icon("external")} Im Monitoring quittieren`, "btn gray sm") : ""}</div>
+    pane.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Aktive Alarme <span class="muted small">${active.length}</span></div>${monUrl(r.url) ? containerLink(r.url, "/alerts", `${icon("external")} Im Monitoring quittieren`, "btn gray sm") : ""}</div>
         <div class="rows">${active.map((a) => alertRow(a, false)).join("") || `<div class="row muted">Keine aktiven Alarme.</div>`}</div></div>
       <div class="panel flush"><div class="panel-head"><div class="panel-title">Verlauf</div><a class="btn gray sm" href="/alerts?tab=all&instance=${enc(r.id)}" data-go>Alle</a></div>${alertsTable(ended, false)}</div>`;
   };
@@ -1109,7 +1120,7 @@ PAGES["/devices"] = async (el, token) => {
     qs("[data-isel]", el).innerHTML = `<option value="">Alle Instanzen</option>${insts.map(([id, n]) => `<option value="${esc(id)}" ${id === f.inst ? "selected" : ""}>${esc(n)}</option>`).join("")}`;
     const shown = list.slice(0, 500);
     qs("[data-list]", el).innerHTML = !list.length ? empty("Keine Geräte", rows.length ? "Filter ändern oder zurücksetzen." : "Geräte erscheinen, sobald die Instanzen ihre erste Zusammenfassung schicken.", "", "server") :
-      `<div class="muted small" style="margin:0 0 8px">${list.length} von ${rows.length} Geräten${list.length > 500 ? " – die ersten 500 angezeigt, Filter verfeinern" : ""}</div>
+      `<div class="muted small" style="margin:0 12px 8px">${list.length} von ${rows.length} Geräten${list.length > 500 ? " – die ersten 500 angezeigt, Filter verfeinern" : ""}</div>
       <div class="panel flush"><div class="table-wrap"><table class="resp dev-table"><thead><tr><th>Zustand</th><th>Gerät</th><th>Instanz</th><th>Typ</th><th>Checks</th><th>Letzter Kontakt</th></tr></thead><tbody>
       ${shown.map((d) => `<tr>
         <td data-l="Zustand">${statePill(devState(d))}</td>
@@ -1130,8 +1141,8 @@ PAGES["/devices"] = async (el, token) => {
     urls = Object.fromEntries((i.instances || []).map((x) => [x.id, x.url]));
     draw();
   };
-  el.innerHTML = pageHead("Geräte", "Alle Geräte aller Kunden aus der letzten Zusammenfassung ihrer Container. Der Gerätename öffnet die Seite im Monitoring des Kunden.") +
-    `<div class="filters toolbar flex" style="margin:0 0 12px"><input type="search" data-q placeholder="Gerät, Host, Meldung …" aria-label="Suchen" value="${esc(f.q)}">
+  el.innerHTML = pageHead("Geräte", "Alle Geräte aller Kunden aus der letzten Zusammenfassung ihrer Container." + (state.pub ? "" : " Der Gerätename öffnet die Seite im Monitoring des Kunden.")) +
+    `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-q placeholder="Gerät, Host, Meldung …" aria-label="Suchen" value="${esc(f.q)}">
       <select data-ssel aria-label="Zustand"><option value="">Alle Zustände</option><option value="bad" ${f.state === "bad" ? "selected" : ""}>Mit Problemen</option>${Object.entries(STATES).map(([k, [l]]) => `<option value="${k}" ${f.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select data-isel aria-label="Instanz"></select>
       <select data-tsel aria-label="Typ"><option value="">Alle Typen</option>${Object.entries(TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${f.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>

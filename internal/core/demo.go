@@ -13,7 +13,8 @@ import (
 
 // Demo mode (PK95ZEN_DEMO=1): simulated customer containers push their summaries every
 // 30 seconds. One customer went silent two hours ago, one is in maintenance and one is
-// fetched over the API (pull) from an address that does not answer.
+// fetched over the API (pull) from an address that does not answer. The public demo
+// (PK95_DEMO=1) builds on the same customers, see demo_public.go.
 
 type demoDevice struct {
 	name, typ, group, host string
@@ -156,6 +157,9 @@ func demoSummary(cu demoCustomer, ids map[string]int64, now time.Time, r *rand.R
 
 // StartDemo creates the simulated customers (once) and feeds them until ctx is done.
 func (c *Core) StartDemo(ctx context.Context) error {
+	if c.Opt.PublicDemo {
+		return c.startPublicDemo(ctx)
+	}
 	c.mu.Lock()
 	empty := len(c.inst) == 0
 	c.mu.Unlock()
@@ -195,7 +199,7 @@ func (c *Core) StartDemo(ctx context.Context) error {
 			}
 			if cu.silent {
 				if first && empty {
-					c.demoIngestAt(id, demoSummary(cu, ids, now.Add(-2*time.Hour), r), now.Add(-2*time.Hour))
+					c.demoIngestAt(id, demoSummary(cu, ids, now.Add(-2*time.Hour), r), now.Add(-2*time.Hour), "127.0.0.1")
 				}
 				continue
 			}
@@ -221,10 +225,10 @@ func (c *Core) StartDemo(ctx context.Context) error {
 }
 
 // demoIngestAt stores a summary as if it had arrived at t (the silent customer).
-func (c *Core) demoIngestAt(id string, s model.Summary, t time.Time) {
+func (c *Core) demoIngestAt(id string, s model.Summary, t time.Time, remoteIP string) {
 	c.mu.Lock()
 	st := c.st[id]
-	st.Summary, st.LastSeen, st.Summaries, st.RemoteIP = &s, t.Unix(), 1, "127.0.0.1"
+	st.Summary, st.LastSeen, st.Summaries, st.RemoteIP = &s, t.Unix(), 1, remoteIP
 	st.State, st.Since = normState(s.State), t.Unix()
 	c.saveLocked(st)
 	c.mu.Unlock()
