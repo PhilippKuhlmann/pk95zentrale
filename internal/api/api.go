@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,11 @@ type Options struct {
 	Secure      bool   // served over HTTPS (session cookie with Secure)
 	Fingerprint string // SHA-256 of the server certificate (AA:BB:…), "" without TLS
 	Trusted     bool   // the certificate is trusted by the system CAs
+	// TrustedProxies (PK95_TRUSTED_PROXIES): only their X-Forwarded-* headers count. Empty =
+	// those of every loopback or private peer.
+	TrustedProxies []netip.Prefix
+	// DemoMonitoringURL is where links into a customer's monitoring lead in the public demo.
+	DemoMonitoringURL string
 }
 
 // Server is the HTTP handler.
@@ -75,6 +81,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "same-origin")
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		h.Set("Content-Security-Policy", csp)
+	}
+	if s.C.Opt.PublicDemo && !demoAllows(r) {
+		writeErr(w, http.StatusForbidden, demoLocked)
+		return
 	}
 	s.mux.ServeHTTP(w, r)
 }
@@ -208,19 +218,16 @@ func remoteIP(r *http.Request) string {
 	return h
 }
 
-// fromProxy reports whether the request comes from a loopback or private address, i.e.
-// possibly from a reverse proxy; only then are X-Forwarded-* headers trusted.
-func fromProxy(r *http.Request) bool {
-	p := net.ParseIP(remoteIP(r))
-	return p != nil && (p.IsLoopback() || p.IsPrivate())
-}
-
-// clientIP is the address of the caller. Without TLS the server runs behind a reverse proxy:
-// from a loopback or private peer the last X-Forwarded-For address is the client.
+// clientIP is the address of the caller. With trusted proxies configured see forwardedFor;
+// otherwise, without TLS the server runs behind a reverse proxy: from a loopback or private
+// peer the last X-Forwarded-For address is the client.
 func (s *Server) clientIP(r *http.Request) string {
+	if len(s.Opt.TrustedProxies) > 0 {
+		return s.forwardedFor(r)
+	}
 	ip := remoteIP(r)
 	xff := r.Header.Get("X-Forwarded-For")
-	if s.Opt.Secure || xff == "" || !fromProxy(r) {
+	if s.Opt.Secure || xff == "" || !s.fromProxy(r) {
 		return ip
 	}
 	parts := strings.Split(xff, ",")
@@ -330,6 +337,9 @@ func (s *Server) setupCode() string {
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	n, _ := s.C.St.UserCount()
 	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "name": s.C.Name(), "demo": s.C.Opt.Demo}
+	if s.C.Opt.PublicDemo {
+		resp["public_demo"] = s.demoInfo()
+	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		if u, err := s.C.St.SessionUser(c.Value); err == nil {
 			resp["user"] = u.Username
@@ -340,7 +350,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 
 // secureCookie: HTTPS directly, or plain HTTP behind a reverse proxy that terminated HTTPS.
 func (s *Server) secureCookie(r *http.Request) bool {
-	return s.Opt.Secure || (fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
+	return s.Opt.Secure || (s.fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
 }
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int64) error {

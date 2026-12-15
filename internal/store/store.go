@@ -334,6 +334,26 @@ func (s *Store) AddEvent(e Event) (Event, error) {
 	return e, nil
 }
 
+// ReplaceEvents replaces the whole event log (sample data of the public demo, in its
+// temporary database).
+func (s *Store) ReplaceEvents(list []Event) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM events"); err != nil {
+		return err
+	}
+	for _, e := range list {
+		if _, err := tx.Exec("INSERT INTO events (ts, severity, source, title, body, instance_id) VALUES (?, ?, ?, ?, ?, ?)",
+			e.TS, e.Severity, e.Source, e.Title, e.Body, e.InstanceID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // EventQuery filters Events.
 type EventQuery struct {
 	MinSeverity string // "", warning, critical

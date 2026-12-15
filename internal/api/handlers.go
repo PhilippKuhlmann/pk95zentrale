@@ -40,7 +40,7 @@ func (s *Server) baseURL(r *http.Request) string {
 		scheme = "https"
 	}
 	host := r.Host
-	if fromProxy(r) {
+	if s.fromProxy(r) {
 		if p := firstValue(r.Header.Get("X-Forwarded-Proto")); p == "https" || p == "http" {
 			scheme = p
 		}
@@ -410,9 +410,13 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	for _, x := range rows {
 		devs += x.Devices
 	}
+	dataDir := s.C.Opt.DataDir
+	if s.C.Opt.PublicDemo {
+		dataDir = "" // a temporary directory, of no interest to visitors
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": s.C.Opt.Version, "name": s.C.Name(), "started": s.C.Started, "db_size": s.C.St.DBSize(),
-		"instances": len(rows), "devices": devs, "data_dir": s.C.Opt.DataDir, "demo": s.C.Opt.Demo,
+		"instances": len(rows), "devices": devs, "data_dir": dataDir, "demo": s.C.Opt.Demo,
 		"push_url": s.baseURL(r) + "/api/v1/push", "fingerprint": s.Opt.Fingerprint, "trusted": s.Opt.Trusted,
 		"user": currentUser(r).Username, "time": s.C.Now().Unix(),
 	})

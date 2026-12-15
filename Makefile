@@ -4,7 +4,7 @@
 GO        ?= go
 VERSION   ?= $(patsubst v%,%,$(shell git describe --tags --always --dirty 2>/dev/null || echo dev))
 LDFLAGS   := -s -w -X main.version=$(VERSION)
-IMAGE     ?= pk95zentrale
+IMAGE     ?= ghcr.io/philippkuhlmann/pk95zentrale
 PLATFORMS ?= linux/amd64,linux/arm64
 DOCKER_FLAGS ?=
 

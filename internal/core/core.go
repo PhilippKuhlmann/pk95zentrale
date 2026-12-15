@@ -40,6 +40,8 @@ type Options struct {
 	PublicURL string // PK95ZEN_PUBLIC_URL (wins over the setting when not empty)
 	Name      string // PK95ZEN_NAME (wins over the setting when not empty)
 	Demo      bool
+	// PublicDemo (PK95_DEMO): read-only sample data for visitors, no connection to the outside.
+	PublicDemo bool
 }
 
 // GeneralSettings are the "Allgemein" settings.
@@ -80,6 +82,10 @@ type Core struct {
 	// Now is the clock (default time.Now); tests replace it before Run.
 	Now func() time.Time
 
+	// get calls the external API of a pull instance (default apiGet); the public demo
+	// answers from its simulation instead.
+	get func(ctx context.Context, in model.Instance, path string, v any, cert *CertInfo) error
+
 	smu      sync.RWMutex
 	settings Settings
 
@@ -96,9 +102,12 @@ type Core struct {
 
 // New loads settings, instances and their last status.
 func New(st *store.Store, opt Options) (*Core, error) {
-	c := &Core{St: st, Opt: opt, Notify: notify.Send, Now: time.Now, settings: defaultSettings(),
+	c := &Core{St: st, Opt: opt, Notify: notify.Send, Now: time.Now, get: apiGet, settings: defaultSettings(),
 		inst: map[string]model.Instance{}, st: map[string]*model.InstanceStatus{}, pulling: map[string]bool{}}
 	c.Started = time.Now().Unix()
+	if opt.PublicDemo {
+		c.Notify, c.get = demoNoNotify, demoNoGet
+	}
 	if err := st.GetSetting("settings", &c.settings); err != nil {
 		return nil, err
 	}
@@ -427,7 +436,7 @@ func (c *Core) SaveInstance(in model.Instance) (model.Instance, string, map[stri
 	}
 	if in.Mode == model.ModePull {
 		if !validHTTPURL(in.URL) {
-			errs["url"] = "Adresse des Containers mit https:// angeben, z. B. https://monitor.kunde.de:8443."
+			errs["url"] = "Adresse des Containers mit https:// angeben, z. B. https://monitor.kunde.example:8443."
 		}
 		if in.APIToken == "" {
 			errs["api_token"] = "API-Token des Containers angeben (Einstellungen → Schnittstellen, beginnt mit pk95_)."
