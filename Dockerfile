@@ -25,6 +25,7 @@ FROM alpine:${ALPINE_VERSION}
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="PK95 Monitoring Zentrale" \
 	org.opencontainers.image.description="Zentrale für alle PK95-Monitoring-Instanzen (Kunden-Container)" \
+	org.opencontainers.image.source="https://github.com/PhilippKuhlmann/pk95zentrale" \
 	org.opencontainers.image.version="${VERSION}"
 
 RUN apk add --no-cache ca-certificates tzdata \

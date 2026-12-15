@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
-	"net/netip"
 	"net/url"
 	"sort"
 	"strings"
@@ -20,24 +19,11 @@ import (
 )
 
 // Public demo (PK95_DEMO=1): the demo server of the PK95 website. It uses the simulated
-// customers of demo.go, but only with example addresses, with a month of history, and with
-// every way out of the process replaced by the simulation: pulls are answered by demoSim and
+// customers of demo.go, but with a month of history and with every way out of the process replaced by the simulation: pulls are answered by demoSim and
 // notifications are dropped. The write lock sits in internal/api (demo.go there).
 
-// Networks for documentation (RFC 5737), used instead of the LAN addresses of demo.go.
+// Networks for documentation (RFC 5737), for the senders of the pushes.
 var demoNets = []string{"192.0.2.", "198.51.100.", "203.0.113."}
-
-// demoDomains maps every simulated customer to its domain below .example (RFC 2606).
-var demoDomains = map[string]string{
-	"Muster GmbH":             "muster.example",
-	"Bäckerei Krume":          "krume.example",
-	"Kanzlei Recht & Partner": "recht-partner.example",
-	"Autohaus Nord":           "autohaus-nord.example",
-	"Praxis Dr. Weiß":         "praxis-weiss.example",
-	"Hotel Seeblick":          "hotel-seeblick.example",
-	"Architekturbüro Linie":   "linie.example",
-	"PK95 intern":             "muster-it.example",
-}
 
 const (
 	demoPullCustomer = "Autohaus Nord"  // fetched over the API, so the checks of its devices can be opened
@@ -45,37 +31,6 @@ const (
 	demoDeadURL      = "https://monitor.stadtwerke-sued.example"
 	demoHistoryDays  = 30
 )
-
-// publicCustomers are the customers of demo.go with example names and addresses only.
-func publicCustomers() []demoCustomer {
-	list := demoCustomers()
-	for i := range list {
-		cu := &list[i]
-		domain := demoDomains[cu.name]
-		cu.url = "https://monitor." + domain
-		for j := range cu.devices {
-			d := &cu.devices[j]
-			switch {
-			case d.name == "pk95.de":
-				d.name, d.host = "Webseite", "www."+domain
-			case isIP(d.host):
-				d.host = demoNets[i%len(demoNets)] + d.host[strings.LastIndexByte(d.host, '.')+1:]
-			default:
-				label, _, _ := strings.Cut(d.host, ".")
-				d.host = label + "." + domain
-			}
-		}
-		if cu.name == "PK95 intern" {
-			cu.name = "Muster IT-Service"
-		}
-	}
-	return list
-}
-
-func isIP(s string) bool {
-	_, err := netip.ParseAddr(s)
-	return err == nil
-}
 
 // demoSim holds the state of the simulated containers and answers the pulls.
 type demoSim struct {
@@ -212,7 +167,7 @@ func (c *Core) startPublicDemo(ctx context.Context) error {
 		return fmt.Errorf("demo settings: %v %v", err, errs)
 	}
 
-	customers := publicCustomers()
+	customers := demoCustomers()
 	ids := make([]string, len(customers))
 	calm := map[string]int64{} // instance id → last change of its history
 	var past []demoTrouble

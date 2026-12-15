@@ -174,12 +174,12 @@ func TestMutationsNeedCSRFHeader(t *testing.T) {
 func TestSettingsRedactSecrets(t *testing.T) {
 	e := newTEnv(t)
 	e.login(t)
-	w := e.do(t, "PUT", "/api/settings", map[string]any{"notify": map[string]any{"hook_enabled": true, "hook_url": "https://ntfy.sh/x", "hook_token": "geheim"}}, nil)
+	w := e.do(t, "PUT", "/api/settings", map[string]any{"notify": map[string]any{"hook_enabled": true, "hook_url": "https://ntfy.example/x", "hook_token": "geheim"}}, nil)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "geheim") || !strings.Contains(w.Body.String(), `"has_hook_token":true`) {
 		t.Fatalf("put: %d %s", w.Code, w.Body)
 	}
 	// a section without the token keeps it
-	w = e.do(t, "PUT", "/api/settings", map[string]any{"notify": map[string]any{"hook_enabled": true, "hook_url": "https://ntfy.sh/y"}}, nil)
+	w = e.do(t, "PUT", "/api/settings", map[string]any{"notify": map[string]any{"hook_enabled": true, "hook_url": "https://ntfy.example/y"}}, nil)
 	if !strings.Contains(w.Body.String(), `"has_hook_token":true`) {
 		t.Fatalf("token lost: %s", w.Body)
 	}

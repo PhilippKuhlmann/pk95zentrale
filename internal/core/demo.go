@@ -35,6 +35,8 @@ type demoCustomer struct {
 	devices          []demoDevice
 }
 
+// demoCustomers uses only names below .example (RFC 2606) and the networks for documentation
+// (RFC 5737).
 func demoCustomers() []demoCustomer {
 	pve := func(n, host string, p ...demoProblem) demoDevice {
 		return demoDevice{name: n, typ: "proxmox", group: "Virtualisierung", host: host, checks: 38, problems: p}
@@ -53,49 +55,49 @@ func demoCustomers() []demoCustomer {
 	}
 	disk := demoProblem{"warn", "Festplatte C:", "Festplatte C: 91 % ≥ 85 %", 0.6}
 	return []demoCustomer{
-		{name: "Muster GmbH", group: "Kunden/Nord", url: "https://monitor.muster.de:8443", devices: []demoDevice{
-			pve("pve-cluster", "10.0.0.5", demoProblem{"warn", "Updates pve2", "12 Updates ausstehend, davon 3 Sicherheitsupdates", 0.3}),
-			srv("srv-dc01", "10.0.0.10", disk),
-			srv("srv-file01", "10.0.0.11"),
-			srv("srv-sql01", "10.0.0.12", demoProblem{"crit", "Dienst MSSQLSERVER", "Dienst MSSQLSERVER gestoppt", 0.08}),
-			sw("sw-core", "10.0.0.2"), sw("sw-etage2", "10.0.0.3"),
-			ups("usv-serverraum", "10.0.0.4"),
-			web("Website", "www.muster.de", demoProblem{"warn", "TLS-Zertifikat", "Zertifikat läuft in 12 Tagen ab", 1}),
+		{name: "Muster GmbH", group: "Kunden/Nord", url: "https://monitor.muster.example", devices: []demoDevice{
+			pve("pve-cluster", "192.0.2.5", demoProblem{"warn", "Updates pve2", "12 Updates ausstehend, davon 3 Sicherheitsupdates", 0.3}),
+			srv("srv-dc01", "192.0.2.10", disk),
+			srv("srv-file01", "192.0.2.11"),
+			srv("srv-sql01", "192.0.2.12", demoProblem{"crit", "Dienst MSSQLSERVER", "Dienst MSSQLSERVER gestoppt", 0.08}),
+			sw("sw-core", "192.0.2.2"), sw("sw-etage2", "192.0.2.3"),
+			ups("usv-serverraum", "192.0.2.4"),
+			web("Website", "www.muster.example", demoProblem{"warn", "TLS-Zertifikat", "Zertifikat läuft in 12 Tagen ab", 1}),
 		}},
-		{name: "Bäckerei Krume", group: "Kunden/Nord", url: "https://krume.pk95.de", devices: []demoDevice{
-			srv("kasse-srv", "192.168.10.5"), srv("buero-pc", "192.168.10.20"),
-			sw("switch-laden", "192.168.10.2"), web("Onlineshop", "shop.krume.de"),
+		{name: "Bäckerei Krume", group: "Kunden/Nord", url: "https://monitor.krume.example", devices: []demoDevice{
+			srv("kasse-srv", "198.51.100.5"), srv("buero-pc", "198.51.100.20"),
+			sw("switch-laden", "198.51.100.2"), web("Onlineshop", "shop.krume.example"),
 		}},
-		{name: "Kanzlei Recht & Partner", group: "Kunden/Süd", url: "https://mon.recht-partner.de:8443", devices: []demoDevice{
-			pve("pve01", "10.10.0.5", demoProblem{"crit", "ZFS-Pool rpool", "Pool rpool DEGRADED – Platte sdb ausgefallen", 1}),
-			srv("dc01", "10.10.0.10"), srv("dms01", "10.10.0.11", demoProblem{"warn", "Arbeitsspeicher", "Arbeitsspeicher 93 % ≥ 90 %", 0.5}),
-			sw("sw01", "10.10.0.2"), ups("usv01", "10.10.0.3", demoProblem{"warn", "Akku", "Akku tauschen (Selbsttest fehlgeschlagen)", 1}),
-			demoDevice{name: "drucker-empfang", typ: "snmp", group: "Drucker", host: "10.10.0.40", checks: 5,
+		{name: "Kanzlei Recht & Partner", group: "Kunden/Süd", url: "https://monitor.recht-partner.example", devices: []demoDevice{
+			pve("pve01", "203.0.113.5", demoProblem{"crit", "ZFS-Pool rpool", "Pool rpool DEGRADED – Platte sdb ausgefallen", 1}),
+			srv("dc01", "203.0.113.10"), srv("dms01", "203.0.113.11", demoProblem{"warn", "Arbeitsspeicher", "Arbeitsspeicher 93 % ≥ 90 %", 0.5}),
+			sw("sw01", "203.0.113.2"), ups("usv01", "203.0.113.3", demoProblem{"warn", "Akku", "Akku tauschen (Selbsttest fehlgeschlagen)", 1}),
+			demoDevice{name: "drucker-empfang", typ: "snmp", group: "Drucker", host: "203.0.113.40", checks: 5,
 				problems: []demoProblem{{"warn", "Toner Schwarz", "Toner Schwarz 6 %", 0.7}}},
 		}},
-		{name: "Autohaus Nord", group: "Kunden/Nord", url: "https://monitoring.autohaus-nord.de", devices: []demoDevice{
-			pve("pve-a", "172.16.0.5"), pve("pve-b", "172.16.0.6"),
-			srv("dms-server", "172.16.0.20"), srv("werkstatt-pc", "172.16.0.30", disk),
-			sw("core-sw", "172.16.0.2"), sw("werkstatt-sw", "172.16.0.3", demoProblem{"warn", "Port 24", "Port 24: 1.204 Fehler/min", 0.15}),
-			ups("usv", "172.16.0.4"), web("VPN", "vpn.autohaus-nord.de"),
+		{name: "Autohaus Nord", group: "Kunden/Nord", url: "https://monitor.autohaus-nord.example", devices: []demoDevice{
+			pve("pve-a", "192.0.2.5"), pve("pve-b", "192.0.2.6"),
+			srv("dms-server", "192.0.2.20"), srv("werkstatt-pc", "192.0.2.30", disk),
+			sw("core-sw", "192.0.2.2"), sw("werkstatt-sw", "192.0.2.3", demoProblem{"warn", "Port 24", "Port 24: 1.204 Fehler/min", 0.15}),
+			ups("usv", "192.0.2.4"), web("VPN", "vpn.autohaus-nord.example"),
 		}},
-		{name: "Praxis Dr. Weiß", group: "Kunden/Süd", url: "https://praxis-weiss.pk95.de", devices: []demoDevice{
-			srv("praxis-srv", "192.168.1.10", demoProblem{"warn", "Sicherung", "Letzte Sicherung vor 30 Std.", 0.25}),
-			srv("empfang", "192.168.1.21"), srv("behandlung1", "192.168.1.22"),
-			sw("switch", "192.168.1.2"), ups("usv", "192.168.1.3"),
+		{name: "Praxis Dr. Weiß", group: "Kunden/Süd", url: "https://monitor.praxis-weiss.example", devices: []demoDevice{
+			srv("praxis-srv", "198.51.100.10", demoProblem{"warn", "Sicherung", "Letzte Sicherung vor 30 Std.", 0.25}),
+			srv("empfang", "198.51.100.21"), srv("behandlung1", "198.51.100.22"),
+			sw("switch", "198.51.100.2"), ups("usv", "198.51.100.3"),
 		}},
-		{name: "Hotel Seeblick", group: "Kunden/Süd", url: "https://hotel-seeblick.pk95.de", silent: true, devices: []demoDevice{
-			srv("rezeption", "10.1.1.10"), srv("pms-server", "10.1.1.11"), sw("sw-keller", "10.1.1.2"), web("Buchung", "buchen.seeblick.de"),
+		{name: "Hotel Seeblick", group: "Kunden/Süd", url: "https://monitor.hotel-seeblick.example", silent: true, devices: []demoDevice{
+			srv("rezeption", "203.0.113.10"), srv("pms-server", "203.0.113.11"), sw("sw-keller", "203.0.113.2"), web("Buchung", "buchen.hotel-seeblick.example"),
 		}},
-		{name: "Architekturbüro Linie", group: "Kunden/Süd", url: "https://linie.pk95.de", maint: true, devices: []demoDevice{
-			pve("pve", "10.5.0.5", demoProblem{"crit", "Knoten pve", "Knoten pve offline (Neustart nach Update)", 1}),
-			srv("cad-ws1", "10.5.0.21"), srv("nas", "10.5.0.30"),
+		{name: "Architekturbüro Linie", group: "Kunden/Süd", url: "https://monitor.linie.example", maint: true, devices: []demoDevice{
+			pve("pve", "192.0.2.5", demoProblem{"crit", "Knoten pve", "Knoten pve offline (Neustart nach Update)", 1}),
+			srv("cad-ws1", "192.0.2.21"), srv("nas", "192.0.2.30"),
 		}},
-		{name: "PK95 intern", url: "https://monitor.pk95.de", devices: []demoDevice{
-			pve("pve-rz1", "10.95.0.5"), pve("pve-rz2", "10.95.0.6"), pve("pbs", "10.95.0.9"),
-			srv("mail", "10.95.0.20"), srv("web01", "10.95.0.21"), srv("dns1", "10.95.0.22"),
-			sw("rz-core", "10.95.0.2"), ups("rz-usv", "10.95.0.3"),
-			web("pk95.de", "pk95.de"), web("Kundenportal", "portal.pk95.de", demoProblem{"crit", "HTTP", "HTTP 502 Bad Gateway", 0.05}),
+		{name: "Muster IT-Service", url: "https://monitor.muster-it.example", devices: []demoDevice{
+			pve("pve-rz1", "198.51.100.5"), pve("pve-rz2", "198.51.100.6"), pve("pbs", "198.51.100.9"),
+			srv("mail", "198.51.100.20"), srv("web01", "198.51.100.21"), srv("dns1", "198.51.100.22"),
+			sw("rz-core", "198.51.100.2"), ups("rz-usv", "198.51.100.3"),
+			web("Webseite", "www.muster-it.example"), web("Kundenportal", "portal.muster-it.example", demoProblem{"crit", "HTTP", "HTTP 502 Bad Gateway", 0.05}),
 		}},
 	}
 }

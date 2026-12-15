@@ -5,6 +5,8 @@ alle Kunden, Geräte und Alarme zusammen, merkt, wenn ein Container schweigt, un
 aller Kunden an eine Stelle weiter. Gleiches Design und gleiche Technik wie PK95 Monitoring: ein Go-Programm,
 SQLite, eigene Weboberfläche.
 
+Teil von PK95, mehr auf [pk95.de/produkte/zentrale/](https://pk95.de/produkte/zentrale/).
+
 ```
 Kunde A: pk95monitoring ──POST /api/v1/push (Zusammenfassung alle N Min., Bearer pk95z_…)──┐
 Kunde B: pk95monitoring ──POST /api/v1/push ───────────────────────────────────────────────┤
@@ -44,18 +46,22 @@ Wartungsfensters. Wege: E-Mail, Telegram, ntfy, Gotify, Webhook (derselbe Code w
 ## Schnellstart (Docker)
 
 ```bash
-cd pk95monitoring-zentrale
+mkdir pk95zentrale && cd pk95zentrale
+curl -fsSLO https://raw.githubusercontent.com/PhilippKuhlmann/pk95zentrale/main/docker-compose.yml
 # in docker-compose.yml PK95ZEN_PUBLIC_URL setzen: die Adresse, an die die Container pushen
-docker compose up -d --build
+docker compose up -d
 docker compose logs pk95zentrale     # Einrichtungscode
 ```
+
+Das Image `ghcr.io/philippkuhlmann/pk95zentrale` gibt es für amd64 und arm64, als `:latest` und je Version. Aus einem
+Checkout des Repositorys baut `docker compose up -d --build` es selbst (braucht BuildKit).
 
 Die Compose-Datei betreibt die Zentrale mit HTTP auf `127.0.0.1:8080` hinter einem Reverse Proxy mit gültigem
 Zertifikat – **empfohlen**, denn die Container prüfen beim Push das Zertifikat der Zentrale (ein selbst
 signiertes lehnen sie ab). Beispiel mit Caddy:
 
 ```
-zentrale.example.de {
+zentrale.example.com {
 	reverse_proxy 127.0.0.1:8080
 }
 ```
@@ -68,12 +74,12 @@ nicht für Push).
 
 **Push:** Zentrale → *Instanz hinzufügen* → „Push vom Container“. Der Dialog zeigt URL und Token (nur einmal). Im
 PK95 Monitoring des Kunden unter *Einstellungen → Schnittstellen → Zentrale* „Zusammenfassung an die Zentrale
-senden“ einschalten, URL (`https://zentrale.example.de/api/v1/push`), Token und Intervall eintragen. Bleibt der
+senden“ einschalten, URL (`https://zentrale.example.com/api/v1/push`), Token und Intervall eintragen. Bleibt der
 Name leer, wird er mit der ersten Zusammenfassung aus dem Container übernommen.
 
 **Abruf:** Im PK95 Monitoring des Kunden unter *Einstellungen → Schnittstellen* einen API-Token erstellen.
 Zentrale → *Instanz hinzufügen* → „Abruf durch die Zentrale“: Adresse des Containers
-(`https://monitor.kunde.de:8443`), API-Token, „Verbindung testen“, bei selbst signiertem Zertifikat den
+(`https://monitor.kunde.example:8443`), API-Token, „Verbindung testen“, bei selbst signiertem Zertifikat den
 Fingerabdruck übernehmen.
 
 ## Umgebungsvariablen
@@ -117,7 +123,7 @@ Zustandsverlauf, beendete Alarme und Ereignisse bleiben 90 Tage (einstellbar).
 `PK95_DEMO=1` startet die öffentliche Demo: Besucher können alles ansehen, aber nichts ändern.
 
 ```bash
-docker run --rm -p 8080:8080 -e PK95_DEMO=1 pk95zentrale:latest     # http://localhost:8080
+docker run --rm -p 8080:8080 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95zentrale:latest     # http://localhost:8080
 ```
 
 Anmeldung: Benutzer `demo`, Passwort `pk95-demo-2026` (steht auch auf der Anmeldeseite).

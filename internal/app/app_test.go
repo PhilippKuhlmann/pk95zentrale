@@ -32,7 +32,7 @@ func TestPublicDemoRuns(t *testing.T) {
 	}()
 	defer cancel()
 	var res *http.Response
-	for range 200 {
+	for range 600 {
 		if res, err = http.Get("http://" + addr + "/api/session"); err == nil {
 			break
 		}

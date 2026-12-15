@@ -842,7 +842,7 @@ function instanceForm(inst, done) {
       { name: "name", label: "Name", value: v.name, placeholder: "leer = Name aus dem Container", hint: "Wird beim ersten Kontakt aus dem Container übernommen, wenn leer." },
       { name: "group", label: "Ordner", value: v.group, list: "dl-groups", placeholder: "z. B. Kunden/Nord", hint: "„/“ trennt Ebenen." },
       { name: "interval", label: "Intervall (Minuten)", type: "number", min: 1, max: 60, value: v.interval || "", placeholder: "Push 5, Abruf 1", hint: "Push: wie im Container eingestellt. Nach drei verpassten Intervallen (mind. 5 Min.) gilt die Instanz als nicht erreichbar." },
-      { name: "url", label: "Adresse des Containers", value: v.url, mono: true, wide: true, placeholder: "https://monitor.kunde.de:8443", hint: "Basisadresse ohne /api." },
+      { name: "url", label: "Adresse des Containers", value: v.url, mono: true, wide: true, placeholder: "https://monitor.kunde.example:8443", hint: "Basisadresse ohne /api." },
       { name: "api_token", label: "API-Token", type: "password", mono: true, wide: true, placeholder: v.has_api_token ? "unverändert" : "pk95_…", hint: "Im Container: Einstellungen → Schnittstellen → API-Token erstellen." },
       { name: "fingerprint", label: "Zertifikat-Fingerabdruck (SHA-256)", value: v.fingerprint, mono: true, wide: true, placeholder: "leer = Zertifikat muss gültig sein", hint: "Für das selbst signierte Zertifikat des Containers. „Verbindung testen“ zeigt ihn an." },
       { name: "insecure", label: "Jedes Zertifikat akzeptieren (nicht empfohlen)", type: "checkbox", value: v.insecure, wide: true },

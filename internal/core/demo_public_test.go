@@ -90,9 +90,9 @@ func TestPublicDemoOpensNoConnection(t *testing.T) {
 	}
 }
 
-func TestPublicDemoUsesExampleAddressesOnly(t *testing.T) {
+func TestDemoUsesExampleAddressesOnly(t *testing.T) {
 	ok := regexp.MustCompile(`^(192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+|[a-z0-9.-]+\.example)$`)
-	for _, cu := range publicCustomers() {
+	for _, cu := range demoCustomers() {
 		if !ok.MatchString(hostOf(cu.url)) {
 			t.Errorf("%s: %s", cu.name, cu.url)
 		}

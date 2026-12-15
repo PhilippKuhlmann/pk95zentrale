@@ -436,7 +436,7 @@ func (c *Core) SaveInstance(in model.Instance) (model.Instance, string, map[stri
 	}
 	if in.Mode == model.ModePull {
 		if !validHTTPURL(in.URL) {
-			errs["url"] = "Adresse des Containers mit https:// angeben, z. B. https://monitor.kunde.de:8443."
+			errs["url"] = "Adresse des Containers mit https:// angeben, z. B. https://monitor.kunde.example:8443."
 		}
 		if in.APIToken == "" {
 			errs["api_token"] = "API-Token des Containers angeben (Einstellungen → Schnittstellen, beginnt mit pk95_)."

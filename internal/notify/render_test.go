@@ -46,7 +46,7 @@ func TestBuildMailWithImagesAndAttachment(t *testing.T) {
 		{Name: "vm-100.jpg", ContentType: "image/jpeg", Data: []byte("JPEGDATA"), ContentID: "shot-100@pk95"},
 		{Name: "Restore-Test.html", ContentType: "text/html; charset=utf-8", Data: []byte("<html>Bericht</html>")},
 	}
-	raw := string(BuildMail(Settings{MailFrom: "a@x.de"}, m, []string{"kunde@x.de"}))
+	raw := string(BuildMail(Settings{MailFrom: "a@x.example"}, m, []string{"kunde@x.example"}))
 	for _, want := range []string{"multipart/mixed", "multipart/related", "multipart/alternative", "Content-ID: <shot-100@pk95>",
 		"Content-Disposition: inline; filename=\"vm-100.jpg\"", "Content-Disposition: attachment; filename=\"Restore-Test.html\""} {
 		if !strings.Contains(raw, want) {
@@ -61,7 +61,7 @@ func TestBuildMailWithImagesAndAttachment(t *testing.T) {
 	if strings.Contains(raw, base64Of("Details ansehen")) || strings.Contains(raw, "10.0.0.5") {
 		t.Error("link must not be in the mail when MailLinks is off")
 	}
-	withLinks := BuildMail(Settings{MailFrom: "a@x.de", MailLinks: true}, m, []string{"x@x.de"})
+	withLinks := BuildMail(Settings{MailFrom: "a@x.example", MailLinks: true}, m, []string{"x@x.example"})
 	if len(withLinks) == 0 {
 		t.Fatal("empty")
 	}
