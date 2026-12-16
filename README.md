@@ -153,3 +153,10 @@ PK95_DEMO=1 go run .   # öffentliche Demo auf http://127.0.0.1:8080
 ```
 
 Sicherung: Alles liegt im Volume `/data` (Container stoppen, Volume kopieren).
+
+## Lizenz
+
+PK95 Monitoring Zentrale ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE)
+(AGPL-3.0-only), Copyright © 2026 Philipp Kuhlmann. Du darfst es nutzen, ändern und weitergeben. Gibst du es weiter
+oder bietest du eine geänderte Version über ein Netzwerk an, gehört der Quellcode unter derselben Lizenz dazu.
+Mitgelieferte Bibliotheken, Schriften und Daten behalten ihre eigenen Lizenzen.
