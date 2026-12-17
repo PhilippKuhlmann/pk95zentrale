@@ -14,6 +14,7 @@ import (
 	"pk95zentrale/internal/core"
 	"pk95zentrale/internal/model"
 	"pk95zentrale/internal/store"
+	"pk95zentrale/web"
 )
 
 func init() { hashIter = 1000 }
@@ -156,6 +157,21 @@ func TestPushFlow(t *testing.T) {
 	e.cookie = nil
 	if w := e.do(t, "POST", "/api/v1/push", sum, map[string]string{"Authorization": "Bearer " + created.Token}); w.Code != 403 {
 		t.Fatalf("push disabled: %d", w.Code)
+	}
+}
+
+// The login page shows the drawings, so they are served without a session.
+func TestLoginDrawingsArePublic(t *testing.T) {
+	e := newTEnv(t)
+	e.s = New(e.s.C, web.FS, Options{})
+	for _, p := range []string{"/plans/zentrale.svg", "/plans/zentrale-dark.svg"} {
+		w := e.do(t, "GET", p, nil, nil)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg") {
+			t.Errorf("%s: %d %q", p, w.Code, w.Header().Get("Content-Type"))
+		}
+		if got := w.Header().Get("Content-Security-Policy"); got != csp {
+			t.Errorf("%s: CSP %q", p, got)
+		}
 	}
 }
 
