@@ -178,7 +178,12 @@ func demoDetail(d model.DeviceSummary, alerts []model.Alert, ts int64) model.Dev
 		if len(g.values) > 0 {
 			g.msg = strings.Replace(g.msg, "%s", demoNum(g.values[0].Value), 1)
 		}
-		out.Checks = append(out.Checks, model.CheckDetail{Key: demoKey(g.name), Name: g.name, Group: g.group, State: "ok", Message: g.msg, Since: ts - int64(demoHash(d.ID, g.name)%(20*86400)), Facts: g.facts, Values: g.values})
+		state := model.StateOK
+		if n := 2 + demoHash(d.ID)%9; g.name == "Updates" && n%2 == 0 {
+			state, g.msg = model.StateInfo, fmt.Sprintf("%d Updates verfügbar", n)
+			g.values = []model.Value{val("updates.pending", "", "", float64(n)), val("updates.security", "", "", 0)}
+		}
+		out.Checks = append(out.Checks, model.CheckDetail{Key: demoKey(g.name), Name: g.name, Group: g.group, State: state, Message: g.msg, Since: ts - int64(demoHash(d.ID, g.name)%(20*86400)), Facts: g.facts, Values: g.values})
 	}
 	demoRules(&out)
 	return out
@@ -202,7 +207,7 @@ func demoRules(d *model.DeviceDetail) {
 		case "Dienst Benutzerprofildienst":
 			k.Mode = "new"
 		}
-		if k.State != "ok" {
+		if k.State != "ok" && k.State != model.StateInfo {
 			k.Reason = k.Message
 		}
 		for _, v := range k.Values {

@@ -12,7 +12,7 @@ const deviceLink = (inst, dev, html, cls = "") => `<a class="${cls}" href="${esc
 const alertCheck = (a) => (a.device_id && a.check_key ? `<a href="${esc(`${deviceHref(a.instance_id, a.device_id)}/checks/${enc(a.check_key).replace(/%3A/gi, ":")}`)}" data-go>${esc(a.check_name)}</a>` : esc(a.check_name));
 const devAPI = (dev) => `/api/instances/${enc(view.inst)}/devices/${enc(dev)}`;
 
-const SDOT = { ok: "ok", warn: "warning", crit: "error", unknown: "", maintenance: "blue", disabled: "" };
+const SDOT = { ok: "ok", info: "blue", warn: "warning", crit: "error", unknown: "", maintenance: "blue", disabled: "" };
 const SRC_LABELS = { agent: "Agent", snmp: "SNMP", net: "Netzwerk-Checks", nut: "NUT", redfish: "Redfish" };
 const mUnit = (m) => m.u || metricUnitOf(m.n);
 function mval(c, name, inst) {
@@ -84,7 +84,7 @@ function reasonHTML(c, fallback = "") {
 const modeBtn = () => "";
 
 // cardTone: colour of a check card, its left bar and its sparkline.
-const cardTone = (c) => (isQuiet(c) || (c.absent && c.state === "ok") ? "quiet" : c.acked ? "ok" : ["ok", "warn", "crit"].includes(c.state) ? c.state : "unknown");
+const cardTone = (c) => (isQuiet(c) || (c.absent && c.state === "ok") ? "quiet" : c.acked ? "ok" : ["ok", "info", "warn", "crit"].includes(c.state) ? c.state : "unknown");
 
 // checkPath is the URL of the check page; ":" stays readable, "/" is encoded.
 // The checks of an attached device belong to the page of its parent: "@<device id>|<key>", see ckUid.
@@ -546,7 +546,7 @@ function checksView(dv, st) {
 // ckSummary: the counts line above the checks with the switch between list and cards.
 function ckSummary(st, view) {
   const checks = st.checks || [];
-  const counts = { ok: 0, warn: 0, crit: 0, unknown: 0 };
+  const counts = { ok: 0, info: 0, warn: 0, crit: 0, unknown: 0 };
   checks.forEach((c) => { const s = c.acked ? "ok" : c.state; counts[s in counts ? s : "unknown"]++; });
   const acked = checks.filter((c) => c.acked).length;
   const quiet = checks.filter((c) => c.mode === "quiet").length, fresh = checks.filter(isNew).length, gone = (st.vanished || []).length;
