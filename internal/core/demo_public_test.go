@@ -168,6 +168,9 @@ func TestPublicDemoShowsChecks(t *testing.T) {
 		}
 		n := map[string]int{}
 		for _, x := range v.Parts[0].Checks {
+			if x.State == model.StateInfo {
+				x.State = model.StateOK // the summary counts it as OK, as the container does
+			}
 			n[x.State]++
 		}
 		for k, want := range d.Checks {
@@ -212,4 +215,23 @@ func TestPublicDemoHasNoOutbox(t *testing.T) {
 	c.Tick(context.Background())
 	c.pullWG.Wait()
 	waiting("after a restart", 1)
+}
+
+// Updates to install are an information: the check says so, the device stays OK and has no alert.
+func TestDemoShowsInfo(t *testing.T) {
+	found := 0
+	for i := range 40 {
+		d := model.DeviceSummary{ID: string(rune('a' + i)), Type: "agent", State: model.StateOK, Checks: map[string]int{"ok": 20}}
+		for _, k := range demoDetail(d, nil, 1_800_000_000).Checks {
+			if k.State == model.StateInfo {
+				found++
+				if k.Name != "Updates" || k.Reason != "" || len(k.Values) == 0 {
+					t.Errorf("check %+v", k)
+				}
+			}
+		}
+	}
+	if found == 0 || found == 40 {
+		t.Fatalf("%d of 40 devices with updates to install", found)
+	}
 }

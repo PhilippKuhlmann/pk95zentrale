@@ -462,8 +462,10 @@ const loadingPanel = () => `<div class="panel flex"><span class="spinner"></span
 const TYPE_LABELS = { proxmox: "Proxmox VE", agent: "Agent", snmp: "SNMP", nut: "USV (NUT)", net: "Netzwerk", veeam: "Veeam", pbs: "Proxmox Backup Server", redfish: "Hardware (Redfish)", m365: "Microsoft 365", unifi: "UniFi-Konsole", opnsense: "OPNsense" };
 const TYPE_ICONS = { proxmox: "server", agent: "desktop", snmp: "signal", nut: "bolt", net: "globe", veeam: "archive", pbs: "archive", redfish: "cpu", m365: "apps", unifi: "signal", opnsense: "shield" };
 // device states (as the containers report them)
-const STATES = { ok: ["OK", "green"], warn: ["Warnung", "amber"], crit: ["Kritisch", "rose"], unknown: ["Unbekannt", ""], maintenance: ["Wartung", "blue"], disabled: ["Deaktiviert", ""] };
-const RANK = { ok: 0, disabled: 0, maintenance: 0, unknown: 1, warn: 2, crit: 3 };
+const STATES = { ok: ["OK", "green"], info: ["Info", "blue"], warn: ["Warnung", "amber"], crit: ["Kritisch", "rose"], unknown: ["Unbekannt", ""], maintenance: ["Wartung", "blue"], disabled: ["Deaktiviert", ""] };
+const RANK = { ok: 0, disabled: 0, maintenance: 0, info: 1, unknown: 2, warn: 3, crit: 4 };
+// "info" (an update is available) is a state of checks only, devices count it as OK.
+const DEV_STATES = Object.entries(STATES).filter(([k]) => k !== "info");
 const statePill = (s, dot = true) => { const [l, t] = STATES[s] || STATES.unknown; return pill(l, t, dot); };
 const sevPill = (s) => (s === "crit" ? pill("Kritisch", "rose") : pill("Warnung", "amber"));
 // instance states (see model.State*)
@@ -1244,7 +1246,7 @@ PAGES["/instances/:id"] = async (el, token) => {
   const paneDevices = (pane, r, sum) => {
     if (!sum) { pane.innerHTML = empty("Noch keine Daten", "Die Geräte erscheinen mit der ersten Zusammenfassung.", "", "server"); return; }
     pane.innerHTML = `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-dq placeholder="Gerät suchen …" aria-label="Gerät suchen" value="${esc(devFilter.q)}">
-        <select data-dst aria-label="Zustand"><option value="">Alle Zustände</option>${Object.entries(STATES).map(([k, [l]]) => `<option value="${k}" ${devFilter.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <select data-dst aria-label="Zustand"><option value="">Alle Zustände</option>${DEV_STATES.map(([k, [l]]) => `<option value="${k}" ${devFilter.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
         <span class="muted small">Gerätename anklicken: Verlauf und alle Checks.</span></div><div data-dlist></div>`;
     const drawList = () => {
       const q = devFilter.q.trim().toLowerCase();
@@ -1363,7 +1365,7 @@ PAGES["/devices"] = async (el, token) => {
   };
   el.innerHTML = pageHead("Geräte", "Alle Geräte aller Kunden aus der letzten Zusammenfassung ihrer Container." + " Der Gerätename öffnet Verlauf und Checks.") +
     `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-q placeholder="Gerät, Host, Meldung …" aria-label="Suchen" value="${esc(f.q)}">
-      <select data-ssel aria-label="Zustand"><option value="">Alle Zustände</option><option value="bad" ${f.state === "bad" ? "selected" : ""}>Mit Problemen</option>${Object.entries(STATES).map(([k, [l]]) => `<option value="${k}" ${f.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select data-ssel aria-label="Zustand"><option value="">Alle Zustände</option><option value="bad" ${f.state === "bad" ? "selected" : ""}>Mit Problemen</option>${DEV_STATES.map(([k, [l]]) => `<option value="${k}" ${f.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select data-isel aria-label="Kunde"></select>
       <select data-tsel aria-label="Typ"><option value="">Alle Typen</option>${Object.entries(TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${f.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div data-list>${loadingPanel()}</div>`;

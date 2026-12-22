@@ -189,6 +189,7 @@ const (
 // during a maintenance window.
 const (
 	StateOK          = "ok"
+	StateInfo        = "info" // fine, but worth knowing (an update is available): only checks, never an alert
 	StateWarn        = "warn"
 	StateCrit        = "crit"
 	StateUnknown     = "unknown"
