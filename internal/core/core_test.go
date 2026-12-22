@@ -303,3 +303,29 @@ func TestDemoStarts(t *testing.T) {
 		t.Fatalf("overview: %d instances, devices %v, %d alerts", len(ov.Instances), ov.Devices, len(ov.Alerts))
 	}
 }
+
+// After a restart or a restored backup every customer first gets the time to report again.
+func TestNoOfflineStormAfterStart(t *testing.T) {
+	e := newEnv(t)
+	in, _, _, err := e.c.SaveInstance(model.Instance{Name: "Kunde A", Mode: model.ModePush, Interval: 1, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.Ingest(in.ID, summary("ok"), "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(48 * time.Hour) // the Zentrale was off
+	e.c.Started = e.now.Unix()
+	state := func() string {
+		e.c.Tick(context.Background())
+		st, _ := e.c.Status(in.ID)
+		return st.State
+	}
+	if s := state(); s != model.StateOK {
+		t.Errorf("right after the start: %s", s)
+	}
+	e.now = e.now.Add(6 * time.Minute)
+	if s := state(); s != model.StateOffline {
+		t.Errorf("still silent: %s", s)
+	}
+}

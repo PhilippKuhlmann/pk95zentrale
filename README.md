@@ -71,6 +71,43 @@ Die Container benachrichtigen ihre eigenen Empfänger. Die Zentrale ergänzt, wa
 Keine Benachrichtigungen für deaktivierte Kunden, Kunden mit „Keine Benachrichtigungen“ und während eines
 Wartungsfensters. Wege: E-Mail, Telegram, ntfy, Gotify, Webhook (derselbe Code wie in PK95 Monitoring).
 
+**Lebenszeichen** (*Einstellungen → Benachrichtigungen*, optional): Die Zentrale ruft jede Minute eine Adresse außerhalb auf,
+z. B. bei PK95 Uptime, Uptime Kuma oder healthchecks.io. Fällt sie selbst aus, bleiben die Aufrufe aus, und der andere
+Dienst schlägt Alarm.
+
+## Benutzer und Anmeldung
+
+| Rolle | Darf |
+|---|---|
+| Administrator | alles: Kunden, Schwellwerte, Fernseher, Einstellungen, Sicherungen, Benutzer |
+| Bediener | Wartung setzen, jetzt abrufen, Dashboards bauen |
+| Nur lesen | Kunden, Geräte, Alarme und Dashboards ansehen |
+
+Jeder richtet unter **Konto** selbst eine **Zwei-Faktor-Anmeldung** (Authenticator-App, zehn Wiederherstellungscodes) und
+**Passkeys** ein. Passkeys brauchen einen Hostnamen und ein Zertifikat, dem der Browser vertraut. Wer die Rolle, das
+Passwort oder den zweiten Faktor eines Kontos ändert, meldet es überall ab. Anmeldungen enden nach 60 Minuten ohne
+Benutzung und spätestens nach 12 Stunden (*Einstellungen → Allgemein*); Fernseher mit eigenem Link betrifft das nicht.
+
+Kommt kein Administrator mehr hinein, setzt dieser Befehl ein neues Passwort und zeigt es an, mit `--reset-2fa` schaltet er
+auch den zweiten Faktor ab:
+
+```bash
+docker exec <Container> pk95zentrale reset-password [--reset-2fa] <Benutzername>
+```
+
+## Sicherung der Zentrale
+
+Jede Nacht um 3 Uhr sichert sich die Zentrale nach `/data/backups` (Datenbank und Zertifikat, die letzten sieben bleiben;
+Uhrzeit und Anzahl unter *Einstellungen → Sicherung*). Schlägt das fehl, meldet sie es. Dort lässt sich auch von Hand
+sichern, herunterladen (immer mit einem Passwort verschlüsselt) und wiederherstellen. Vor jeder Wiederherstellung sichert
+sie den jetzigen Stand. In eine neue Installation spielst du eine Sicherung gleich bei der Ersteinrichtung ein.
+
+Die Dateien in `/data/backups` sind unverschlüsselt und enthalten alle Zugangsdaten. Sie liegen auf demselben Server: Lade
+regelmäßig eine herunter oder nimm den Ordner in die Sicherung des Docker-Hosts auf.
+
+**Zurück zur vorherigen Version:** Ändert ein Update die Datenbank, liegt der Stand davor in `/data/pk95zentrale.db.bak`.
+Container stoppen, `pk95zentrale.db-wal` und `-shm` löschen, die `.bak` nach `pk95zentrale.db` kopieren, altes Image starten.
+
 ## Schnellstart (Docker)
 
 ```bash
@@ -115,7 +152,7 @@ Fingerabdruck übernehmen.
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `PK95ZEN_LISTEN` | `:8443` | HTTPS-Port (HTTP mit `PK95ZEN_NO_TLS`); mit `PK95_DEMO` `:8080` und immer HTTP |
-| `PK95ZEN_DATA_DIR` | `/data` | Datenbank `pk95zentrale.db`, `cert.pem`/`key.pem`, `setup-code` |
+| `PK95ZEN_DATA_DIR` | `/data` | Datenbank `pk95zentrale.db`, `cert.pem`/`key.pem`, `setup-code`, Sicherungen in `backups/` |
 | `PK95ZEN_PUBLIC_URL` | `` | Adresse der Zentrale (Push-URL); gewinnt gegen die Einstellung; leer = Einstellung, sonst aus dem Browser |
 | `PK95ZEN_NAME` | `` | Name der Zentrale (Leiste, Benachrichtigungen); gewinnt gegen die Einstellung |
 | `PK95ZEN_NO_TLS` | `` | `1` = HTTP hinter einem Reverse Proxy |
@@ -129,7 +166,8 @@ Fingerabdruck übernehmen.
 Sitzungs-API der Oberfläche (Cookie, ändernde Anfragen brauchen `X-PK95: 1`): `/api/overview`,
 `/api/instances[/{id}]`, `/api/instances/probe`, `/api/instances/{id}/token|pull|maintenance|timeline|devices/{dev}`,
 `/api/instances/{id}/thresholds`, `/api/thresholds`, `/api/dashboards[/{id}[/data|preview|screen]]`,
-`/api/screens[/{id}[/link]]`, `/api/devices`, `/api/alerts`, `/api/events`, `/api/settings`, `/api/system`. Fernseher
+`/api/screens[/{id}[/link]]`, `/api/devices`, `/api/alerts`, `/api/events`, `/api/settings`, `/api/system`, `/api/users`,
+`/api/account/…`, `/api/passkeys`, `/api/serverbackup`. Was welche Rolle darf, steht in `internal/api/users.go` (`routeRole`). Fernseher
 lesen mit ihrem geheimen Link nur `/api/screen` und `/api/screen/boards/{id}`.
 
 Push-Endpunkt für die Container: `POST /api/v1/push` mit `Authorization: Bearer pk95z_…` und der Zusammenfassung
@@ -139,13 +177,16 @@ von PK95 Monitoring (`model.Summary`, bis 16 MB). Antworten: `200 {"ok":true,"th
 
 ## Zustände eines Kunden
 
-| Zustand | Bedeutung |
-|---|---|
-| OK / Warnung / Kritisch / Unbekannt | schlechtester Gerätezustand, den der Container meldet |
-| Nicht erreichbar | 3 Intervalle (≥ 5 Min.) keine Zusammenfassung oder Abruf fehlgeschlagen (vor den ersten Daten bzw. wenn veraltet) |
-| Wartet auf Daten | angelegt, noch keine Zusammenfassung |
-| Wartung | Wartungsfenster: wird angezeigt, keine Benachrichtigungen |
-| Deaktiviert | kein Abruf, Push wird abgelehnt, zählt nicht mit |
+| Zustand | Farbe | Bedeutung |
+|---|---|---|
+| Nicht erreichbar | Dunkelrot (in Listen Rot) | 3 Intervalle (≥ 5 Min.) keine Zusammenfassung oder Abruf fehlgeschlagen (vor den ersten Daten bzw. wenn veraltet) |
+| Kritisch | Rot | mindestens ein Gerät ist kritisch |
+| Warnung | Orange | mindestens ein Gerät hat eine Warnung, keines ist kritisch |
+| OK | Grün | alle Geräte in Ordnung |
+| Unbekannt | Grau | der Container kennt den Zustand nicht |
+| Wartet auf Daten | Grau (in Listen Blau) | angelegt, noch keine Zusammenfassung |
+| Wartung | Blau | Wartungsfenster: wird angezeigt, keine Benachrichtigungen |
+| Deaktiviert | Grau | kein Abruf, Push wird abgelehnt, zählt nicht mit |
 
 Zustandsverlauf, beendete Alarme und Ereignisse bleiben 90 Tage (einstellbar).
 
@@ -182,8 +223,6 @@ make check       # vet, gofmt, node --check web/app.js und web/boards.js
 make demo        # http://127.0.0.1:18097, Einrichtungscode in data/demo/setup-code
 PK95_DEMO=1 go run .   # öffentliche Demo auf http://127.0.0.1:8080
 ```
-
-Sicherung: Alles liegt im Volume `/data` (Container stoppen, Volume kopieren).
 
 ## Lizenz
 

@@ -304,6 +304,11 @@ type notifyOut struct {
 	HasTelegramToken bool   `json:"has_telegram_token"`
 }
 
+type heartbeatOut struct {
+	core.HeartbeatSettings
+	core.HeartbeatStatus
+}
+
 type settingsOut struct {
 	General core.GeneralSettings `json:"general"`
 	Notify  notifyOut            `json:"notify"`
@@ -311,7 +316,10 @@ type settingsOut struct {
 	// Thresholds for all customers.
 	Thresholds []model.Threshold `json:"thresholds"`
 	// Env lists the settings fixed by the environment (PK95ZEN_NAME, PK95ZEN_PUBLIC_URL).
-	Env map[string]string `json:"env"`
+	Env      map[string]string    `json:"env"`
+	Sessions core.SessionSettings `json:"sessions"`
+	// Heartbeat with the result of the last call.
+	Heartbeat heartbeatOut `json:"heartbeat"`
 }
 
 func (s *Server) redactSettings(st core.Settings) settingsOut {
@@ -325,7 +333,8 @@ func (s *Server) redactSettings(st core.Settings) settingsOut {
 	if s.C.Opt.PublicURL != "" {
 		env["public_url"] = s.C.Opt.PublicURL
 	}
-	return settingsOut{General: st.General, Notify: out, Alerts: st.Alerts, Thresholds: st.Thresholds, Env: env}
+	return settingsOut{General: st.General, Notify: out, Alerts: st.Alerts, Thresholds: st.Thresholds, Env: env, Sessions: st.Sessions,
+		Heartbeat: heartbeatOut{st.Heartbeat, s.C.Heartbeat()}}
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -347,7 +356,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if _, ok := present("thresholds"); ok {
 		cur.Thresholds = nil // decoded anew, not into the list in use
 	}
-	for key, dst := range map[string]any{"general": &cur.General, "notify": &cur.Notify, "alerts": &cur.Alerts, "thresholds": &cur.Thresholds} {
+	for key, dst := range map[string]any{"general": &cur.General, "notify": &cur.Notify, "alerts": &cur.Alerts, "thresholds": &cur.Thresholds,
+		"sessions": &cur.Sessions, "heartbeat": &cur.Heartbeat} {
 		if raw, ok := present(key); ok {
 			if err := json.Unmarshal(raw, dst); err != nil {
 				writeErr(w, http.StatusBadRequest, badJSON(err))

@@ -1340,3 +1340,17 @@ body.screen { overflow: hidden; } body.screen.idle { cursor: none; }
 .tile-dlg [data-k-desc] { margin: 8px 0 12px; }
 /* one below the other the status tile is as high as its lines need */
 .board:not(.free) .btile.k-status { height: auto; flex: none; } .board:not(.free) .k-status .tile-body { overflow: visible; } .board:not(.free) .t-status { height: auto; }
+
+/* ---------- sign-in, accounts, roles ---------- */
+.pk-note { padding: 0 16px 16px; }
+.totp-qr { display: block; width: 196px; height: 196px; margin: 0 auto 4px; padding: 4px; background: #fff; border-radius: var(--r-lg); image-rendering: pixelated; }
+.code.totp-codes pre { columns: 2; column-gap: 24px; font-size: 14px; letter-spacing: 0.04em; }
+.sheet-or { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); }
+.sheet-or::before, .sheet-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.sheet-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.forgot { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.forgot > summary { cursor: pointer; width: fit-content; }
+.forgot p { margin: 8px 0 0; }
+.forgot code { display: block; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r); overflow-wrap: anywhere; user-select: all; }
+/* What an account may not do is left out (role on <body>, see "roles" in app.js); the server refuses it in any case. */
+body[data-role="viewer"] [data-op], body:not([data-role="admin"]) [data-adm] { display: none !important; }

@@ -48,6 +48,7 @@ func TestPublicDemoRuns(t *testing.T) {
 	}
 
 	req, _ := http.NewRequest("POST", "http://"+addr+"/api/login", strings.NewReader(`{"username":"demo","password":"pk95-demo-2026"}`))
+	req.Header.Set("X-PK95", "1")
 	req.Header.Set("X-Forwarded-Proto", "https")
 	req.Header.Set("X-Forwarded-For", "198.51.100.1")
 	if res, err = http.DefaultClient.Do(req); err != nil {
