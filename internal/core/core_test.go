@@ -132,7 +132,7 @@ func TestOfflineAndBack(t *testing.T) {
 		t.Fatalf("want warn, got %s", r.State)
 	}
 	got := strings.Join(e.rec.titles(), "|")
-	if got != "Instanz nicht erreichbar|Instanz wieder erreichbar" {
+	if got != "Kunde nicht erreichbar|Kunde wieder erreichbar" {
 		t.Fatalf("notifications: %s", got)
 	}
 	segs, err := e.c.Timeline(context.Background(), in.ID, e.now.Add(-time.Hour).Unix())

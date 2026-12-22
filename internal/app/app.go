@@ -84,7 +84,7 @@ func Run(ctx context.Context, cfg Config) error {
 			return fmt.Errorf("certificate: %w", err)
 		}
 		info := certInfo(cert)
-		opt.Fingerprint, opt.Trusted = info.fingerprint, info.trusted
+		opt.Fingerprint, opt.PubKeyPin, opt.Trusted = info.fingerprint, info.pin, info.trusted
 		tlsCfg = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		log.Printf("certificate SHA-256 fingerprint %s (trusted by system CAs: %v)", info.fingerprint, info.trusted)
 	}

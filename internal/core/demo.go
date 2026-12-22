@@ -140,9 +140,10 @@ func demoSummary(cu demoCustomer, ids map[string]int64, now time.Time, r *rand.R
 			if rank[p.state] > rank[ds.State] {
 				ds.State = p.state
 			}
-			s.Alerts = append(s.Alerts, model.Alert{ID: ids[key], DeviceID: id, DeviceName: d.name, CheckKey: "demo:" + p.check,
+			s.Alerts = append(s.Alerts, model.Alert{ID: ids[key], DeviceID: id, DeviceName: d.name, CheckKey: demoKey(p.check),
 				CheckName: p.check, Severity: p.state, Message: p.msg, Started: now.Unix() - ids[key]*97})
 		}
+		demoLoad(&ds, msgs, r)
 		if len(msgs) == 1 {
 			ds.Message = msgs[0]
 		} else if len(msgs) > 1 {
@@ -155,6 +156,86 @@ func demoSummary(cu demoCustomer, ids map[string]int64, now time.Time, r *rand.R
 		s.Devices = append(s.Devices, ds)
 	}
 	return s
+}
+
+// demoKey makes up the check key a container would use.
+func demoKey(check string) string {
+	for word, key := range map[string]string{"Festplatte": "disk:", "Speicher": "pve:storage:", "local": "pve:storage:", "Updates": "updates", "Dienst": "svc:", "Arbeitsspeicher": "mem",
+		"CPU": "cpu", "TLS": "net:tls:", "HTTP": "net:http:", "Ping": "net:ping:", "Sicherung": "backup:", "Toner": "snmp:toner:", "Port": "snmp:if:", "Akku": "nut:battery",
+		"Last": "nut:load", "Status": "nut:status", "ZFS": "pve:zfs:", "Knoten": "pve:node:", "Temperatur": "snmp:temp:"} {
+		if strings.HasPrefix(check, word) {
+			if strings.HasSuffix(key, ":") {
+				key += check
+			}
+			return key
+		}
+	}
+	return "check:" + check
+}
+
+// demoLoad makes up CPU, memory and disk of servers, fitting their problems.
+func demoLoad(d *model.DeviceSummary, problems []string, r *rand.Rand) {
+	if d.Type != "agent" && d.Type != "proxmox" {
+		return
+	}
+	base := 0
+	for _, x := range d.ID {
+		base = (base*31 + int(x)) % 997
+	}
+	val := func(low, span, salt int) *float64 {
+		v := float64(low+(base*salt)%span) + float64(r.IntN(30))/10
+		return &v
+	}
+	d.CPU, d.Mem, d.Disk = val(4, 50, 7), val(38, 42, 13), val(25, 52, 19)
+	for _, p := range problems {
+		if strings.HasPrefix(p, "Festplatte") {
+			d.Disk = ptr(91)
+		}
+		if strings.HasPrefix(p, "Arbeitsspeicher") {
+			d.Mem = ptr(93)
+		}
+	}
+}
+
+// demoReport is what a simulated container says about the thresholds of the Zentrale.
+func (c *Core) demoReport(id, name string) *model.CentralReport {
+	switch name {
+	case "Bäckerei Krume":
+		return nil // an old version
+	case "Praxis Dr. Weiß":
+		return &model.CentralReport{Local: []string{}}
+	}
+	p, _ := c.PolicyFor(id)
+	r := &model.CentralReport{Accept: true, Rev: p.Rev, Local: []string{}}
+	if name == "Muster GmbH" {
+		r.Local = []string{"disk.usage"}
+	}
+	return r
+}
+
+// demoSetup adds thresholds and dashboards to look at.
+func (c *Core) demoSetup(byName map[string]string) error {
+	s := c.Settings()
+	s.Thresholds = []model.Threshold{{Metric: "disk.usage", Warn: ptr(80), Crit: ptr(92)}, {Metric: "mem.usage", Warn: ptr(88), Crit: ptr(96), Count: 3}, {Metric: "cert.days", Warn: ptr(30), Crit: ptr(10), Below: true}}
+	if errs, err := c.SaveSettings(s); err != nil || len(errs) > 0 {
+		return fmt.Errorf("demo thresholds: %v %v", err, errs)
+	}
+	if errs, err := c.SaveInstanceThresholds(byName["Autohaus Nord"], []model.Threshold{{Metric: "disk.usage", Warn: ptr(90), Crit: ptr(97)}}, false); err != nil || len(errs) > 0 {
+		return fmt.Errorf("demo thresholds: %v %v", err, errs)
+	}
+	one := []string{byName["Kanzlei Recht & Partner"]}
+	for _, b := range []Board{
+		{Name: "Leitstand", Tiles: TemplateTiles("overview")},
+		{Name: "Leitstand (anonym)", Anonymous: true, Tiles: TemplateTiles("overview")},
+		{Name: "Kundenwand", Tiles: TemplateTiles("wall")},
+		{Name: "Kanzlei Recht & Partner", Scope: ScopeInstances, Instances: one, Tiles: TemplateTiles("customer")},
+		{Name: "Referenzkunde (anonym)", Scope: ScopeInstances, Instances: one, Anonymous: true, Tiles: TemplateTiles("customer")},
+	} {
+		if _, errs, err := c.SaveBoard(b); err != nil || len(errs) > 0 {
+			return fmt.Errorf("demo dashboard %s: %v %v", b.Name, err, errs)
+		}
+	}
+	return nil
 }
 
 // StartDemo creates the simulated customers (once) and feeds them until ctx is done.
@@ -185,6 +266,9 @@ func (c *Core) StartDemo(ctx context.Context) error {
 			Enabled: true, URL: "https://127.0.0.1:1", APIToken: "pk95_demo0000000000000000000000000000000000", Insecure: true}); err != nil {
 			return err
 		}
+		if err := c.demoSetup(byName); err != nil {
+			return err
+		}
 	} else {
 		for _, r := range c.Rows() {
 			byName[r.Name] = r.ID
@@ -205,7 +289,9 @@ func (c *Core) StartDemo(ctx context.Context) error {
 				}
 				continue
 			}
-			if err := c.Ingest(id, demoSummary(cu, ids, now, r), "127.0.0.1"); err != nil {
+			sum := demoSummary(cu, ids, now, r)
+			sum.Central = c.demoReport(id, cu.name)
+			if err := c.Ingest(id, sum, "127.0.0.1"); err != nil {
 				log.Printf("demo %s: %v", cu.name, err)
 			}
 		}
@@ -228,6 +314,7 @@ func (c *Core) StartDemo(ctx context.Context) error {
 
 // demoIngestAt stores a summary as if it had arrived at t (the silent customer).
 func (c *Core) demoIngestAt(id string, s model.Summary, t time.Time, remoteIP string) {
+	s.Central = c.demoReport(id, s.Instance)
 	c.mu.Lock()
 	st := c.st[id]
 	st.Summary, st.LastSeen, st.Summaries, st.RemoteIP = &s, t.Unix(), 1, remoteIP

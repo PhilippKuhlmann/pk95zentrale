@@ -203,13 +203,21 @@ func (c *Core) startPublicDemo(ctx context.Context) error {
 		if t.state == model.StateOffline {
 			continue
 		}
-		a := model.Alert{ID: int64(1_000_000 + n), DeviceID: "past", DeviceName: t.device, CheckName: t.check, Severity: t.state, Message: t.msg, Started: t.from}
+		a := model.Alert{ID: int64(1_000_000 + n), DeviceID: "past", DeviceName: t.device, CheckKey: demoKey(t.check), CheckName: t.check, Severity: t.state, Message: t.msg, Started: t.from}
 		if _, _, err := c.St.SyncAlerts(t.instance, []model.Alert{a}, t.from); err != nil {
 			return err
 		}
 		if _, _, err := c.St.SyncAlerts(t.instance, nil, t.to); err != nil {
 			return err
 		}
+	}
+
+	byName := map[string]string{}
+	for i, cu := range customers {
+		byName[cu.name] = ids[i]
+	}
+	if err := c.demoSetup(byName); err != nil {
+		return err
 	}
 
 	feed := func(first bool) {
@@ -226,7 +234,9 @@ func (c *Core) startPublicDemo(ctx context.Context) error {
 				sim.latest[ids[i]] = sum
 				sim.mu.Unlock()
 			default:
-				if err := c.Ingest(ids[i], sim.summary(cu, now), sender); err != nil {
+				sum := sim.summary(cu, now)
+				sum.Central = c.demoReport(ids[i], cu.name)
+				if err := c.Ingest(ids[i], sum, sender); err != nil {
 					log.Printf("demo %s: %v", cu.name, err)
 				}
 			}
@@ -343,8 +353,8 @@ func (c *Core) demoSettle(ctx context.Context, calm map[string]int64, dead strin
 	sevOf := map[string]string{"crit": "critical", "warn": "warning"}
 	for _, t := range past {
 		if t.state == model.StateOffline {
-			ev(t.from, "critical", t.name, "Instanz nicht erreichbar", "Seit 5 Min. keine Zusammenfassung mehr (erwartet alle 1 Min.).", t.instance)
-			ev(t.to, "info", t.name, "Instanz wieder erreichbar", "Zustand: OK.", t.instance)
+			ev(t.from, "critical", t.name, "Kunde nicht erreichbar", "Seit 5 Min. keine Zusammenfassung mehr (erwartet alle 1 Min.).", t.instance)
+			ev(t.to, "info", t.name, "Kunde wieder erreichbar", "Zustand: OK.", t.instance)
 			continue
 		}
 		a := store.Alert{DeviceName: t.device, CheckName: t.check, Severity: t.state}
@@ -371,11 +381,11 @@ func (c *Core) demoSettle(ctx context.Context, calm map[string]int64, dead strin
 		switch {
 		case id == dead:
 			st.Since = in.Created
-			ev(in.Created, "info", "Instanz", fmt.Sprintf("Instanz „%s“ angelegt", name), modeText(in), id)
-			ev(in.Created+5, "critical", name, "Instanz nicht erreichbar", st.Error, id)
+			ev(in.Created, "info", "Kunde", fmt.Sprintf("Kunde „%s“ angelegt", name), modeText(in), id)
+			ev(in.Created+5, "critical", name, "Kunde nicht erreichbar", st.Error, id)
 		case now.Unix()-st.LastSeen > staleAfter(in):
 			st.State, st.Since = model.StateOffline, st.LastSeen+staleAfter(in)
-			ev(st.Since, "critical", name, "Instanz nicht erreichbar", "Seit 5 Min. keine Zusammenfassung mehr (erwartet alle 1 Min.).", id)
+			ev(st.Since, "critical", name, "Kunde nicht erreichbar", "Seit 5 Min. keine Zusammenfassung mehr (erwartet alle 1 Min.).", id)
 		default:
 			st.Since = calm[id]
 			if b := began[id+st.State]; b != 0 {
@@ -386,7 +396,7 @@ func (c *Core) demoSettle(ctx context.Context, calm map[string]int64, dead strin
 			st.Summaries = (st.LastSeen - in.Created) / 60
 		}
 		if inMaintenance(in, now.Unix()) {
-			ev(now.Add(-20*time.Minute).Unix(), "info", "Instanz", fmt.Sprintf("Wartung für „%s“", name),
+			ev(now.Add(-20*time.Minute).Unix(), "info", "Kunde", fmt.Sprintf("Wartung für „%s“", name),
 				"Bis "+time.Unix(in.MaintenanceUntil, 0).Format("02.01.2006 15:04")+" keine Benachrichtigungen.", id)
 		}
 		if err := c.St.AddHistory(id, st.Since, st.State); err != nil {

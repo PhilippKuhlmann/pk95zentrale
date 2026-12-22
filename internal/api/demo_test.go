@@ -147,7 +147,14 @@ func TestDemoShowsExampleDataOnly(t *testing.T) {
 		t.Fatalf("session: %s", b)
 	}
 	e.demoLogin(t)
-	paths := []string{"/api/overview", "/api/instances", "/api/devices", "/api/alerts", "/api/alerts?state=all&limit=500", "/api/events", "/api/settings", "/api/system"}
+	paths := []string{"/api/overview", "/api/instances", "/api/devices", "/api/alerts", "/api/alerts?state=all&limit=500", "/api/events", "/api/settings", "/api/system", "/api/thresholds", "/api/dashboards", "/api/screens", "/api/instances?stats=1"}
+	boards, _ := e.s.C.Boards()
+	for _, b := range boards {
+		paths = append(paths, "/api/dashboards/"+b.ID+"/data", "/api/dashboards/"+b.ID+"/screen")
+	}
+	if len(boards) < 4 {
+		t.Errorf("%d sample dashboards", len(boards))
+	}
 	for _, d := range e.s.C.Devices() {
 		if d.Pull {
 			paths = append(paths, "/api/instances/"+d.InstanceID+"/devices/"+d.ID)

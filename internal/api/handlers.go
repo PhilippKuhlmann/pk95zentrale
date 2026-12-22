@@ -61,7 +61,14 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"instances": s.C.Rows()})
+	rows := s.C.Rows()
+	if r.URL.Query().Get("stats") == "1" {
+		if err := s.C.AddStats(r.Context(), rows); err != nil {
+			internalErr(w, "instances", err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instances": rows})
 }
 
 func (s *Server) getInstance(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +111,7 @@ func (s *Server) getInstance(w http.ResponseWriter, r *http.Request) {
 // instanceIn is the form of an instance.
 type instanceIn struct {
 	Name        string `json:"name"`
+	Alias       string `json:"alias"`
 	Group       string `json:"group"`
 	Notes       string `json:"notes"`
 	Mode        string `json:"mode"`
@@ -121,7 +129,7 @@ func (s *Server) saveInstance(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	in := model.Instance{ID: r.PathValue("id"), Name: req.Name, Group: req.Group, Notes: req.Notes, Mode: req.Mode, Interval: req.Interval,
+	in := model.Instance{ID: r.PathValue("id"), Name: req.Name, Alias: req.Alias, Group: req.Group, Notes: req.Notes, Mode: req.Mode, Interval: req.Interval,
 		Enabled: req.Enabled == nil || *req.Enabled, NoAlerts: req.NoAlerts, URL: req.URL, APIToken: req.APIToken,
 		Fingerprint: req.Fingerprint, Insecure: req.Insecure}
 	if in.ID != "" {
@@ -300,6 +308,8 @@ type settingsOut struct {
 	General core.GeneralSettings `json:"general"`
 	Notify  notifyOut            `json:"notify"`
 	Alerts  core.AlertSettings   `json:"alerts"`
+	// Thresholds for all customers.
+	Thresholds []model.Threshold `json:"thresholds"`
 	// Env lists the settings fixed by the environment (PK95ZEN_NAME, PK95ZEN_PUBLIC_URL).
 	Env map[string]string `json:"env"`
 }
@@ -315,7 +325,7 @@ func (s *Server) redactSettings(st core.Settings) settingsOut {
 	if s.C.Opt.PublicURL != "" {
 		env["public_url"] = s.C.Opt.PublicURL
 	}
-	return settingsOut{General: st.General, Notify: out, Alerts: st.Alerts, Env: env}
+	return settingsOut{General: st.General, Notify: out, Alerts: st.Alerts, Thresholds: st.Thresholds, Env: env}
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -334,7 +344,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		raw, ok := in[k]
 		return raw, ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 	}
-	for key, dst := range map[string]any{"general": &cur.General, "notify": &cur.Notify, "alerts": &cur.Alerts} {
+	if _, ok := present("thresholds"); ok {
+		cur.Thresholds = nil // decoded anew, not into the list in use
+	}
+	for key, dst := range map[string]any{"general": &cur.General, "notify": &cur.Notify, "alerts": &cur.Alerts, "thresholds": &cur.Thresholds} {
 		if raw, ok := present(key); ok {
 			if err := json.Unmarshal(raw, dst); err != nil {
 				writeErr(w, http.StatusBadRequest, badJSON(err))

@@ -65,10 +65,12 @@ type Settings struct {
 	General GeneralSettings `json:"general"`
 	Notify  notify.Settings `json:"notify"`
 	Alerts  AlertSettings   `json:"alerts"`
+	// Thresholds for all customers (see thresholds.go).
+	Thresholds []model.Threshold `json:"thresholds"`
 }
 
 func defaultSettings() Settings {
-	return Settings{General: GeneralSettings{RetentionDays: 90}, Notify: notify.Defaults(), Alerts: AlertSettings{Offline: true}}
+	return Settings{General: GeneralSettings{RetentionDays: 90}, Notify: notify.Defaults(), Alerts: AlertSettings{Offline: true}, Thresholds: []model.Threshold{}}
 }
 
 // Core is the engine.
@@ -94,7 +96,14 @@ type Core struct {
 	st      map[string]*model.InstanceStatus
 	pulling map[string]bool
 
+	boardMu sync.Mutex // serializes SaveBoard (check of Rev and write)
+
+	statMu sync.Mutex // guards stats
+	stats  map[string]availStat
+
 	notifyWG   sync.WaitGroup
+	sentMu     sync.Mutex
+	sent       map[string]chan struct{} // by instance: closed when its latest message is delivered (sentMu)
 	notifyFail atomic.Bool
 	pullWG     sync.WaitGroup
 	lastPrune  time.Time
@@ -103,7 +112,7 @@ type Core struct {
 // New loads settings, instances and their last status.
 func New(st *store.Store, opt Options) (*Core, error) {
 	c := &Core{St: st, Opt: opt, Notify: notify.Send, Now: time.Now, get: apiGet, settings: defaultSettings(),
-		inst: map[string]model.Instance{}, st: map[string]*model.InstanceStatus{}, pulling: map[string]bool{}}
+		inst: map[string]model.Instance{}, st: map[string]*model.InstanceStatus{}, pulling: map[string]bool{}, stats: map[string]availStat{}}
 	c.Started = time.Now().Unix()
 	if opt.PublicDemo {
 		c.Notify, c.get = demoNoNotify, demoNoGet
@@ -127,7 +136,30 @@ func New(st *store.Store, opt Options) (*Core, error) {
 		}
 		c.st[in.ID] = &s
 	}
+	if err := c.numberInstances(list); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// numberInstances gives a number to instances from before there were any, oldest first.
+func (c *Core) numberInstances(list []model.Instance) error {
+	next := 1
+	for _, in := range list {
+		next = max(next, in.Number+1)
+	}
+	for _, in := range list {
+		if in.Number > 0 {
+			continue
+		}
+		in.Number = next
+		next++
+		if err := c.St.Put(kindInstance, in.ID, in); err != nil {
+			return err
+		}
+		c.inst[in.ID] = in
+	}
+	return nil
 }
 
 // Run checks the instances every 15 seconds (pulls, offline detection) until ctx is done.
@@ -196,7 +228,9 @@ func staleAfter(in model.Instance) int64 {
 func (c *Core) Settings() Settings {
 	c.smu.RLock()
 	defer c.smu.RUnlock()
-	return c.settings
+	s := c.settings
+	s.Thresholds = append([]model.Threshold{}, s.Thresholds...)
+	return s
 }
 
 // Name is the name of the Zentrale (environment wins over the setting).
@@ -243,6 +277,11 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	if !slices.Contains([]string{"", "crit", "all"}, s.Alerts.Forward) {
 		errs["alerts.forward"] = "Ungültige Auswahl."
 	}
+
+	if s.Thresholds == nil {
+		s.Thresholds = []model.Threshold{}
+	}
+	validateThresholds(s.Thresholds, errs)
 
 	n := &s.Notify
 	if n.MinSeverity == "" {
@@ -398,6 +437,7 @@ func (c *Core) SaveInstance(in model.Instance) (model.Instance, string, map[stri
 	in.Name = strings.TrimSpace(in.Name)
 	in.Group = NormalizeGroup(in.Group)
 	in.Notes = strings.TrimSpace(in.Notes)
+	in.Alias = strings.Join(strings.Fields(in.Alias), " ")
 	in.URL = strings.TrimRight(strings.TrimSpace(in.URL), "/")
 	in.APIToken = strings.TrimSpace(in.APIToken)
 	if len([]rune(in.Name)) > 100 {
@@ -405,6 +445,9 @@ func (c *Core) SaveInstance(in model.Instance) (model.Instance, string, map[stri
 	}
 	if len([]rune(in.Group)) > maxGroupLen {
 		errs["group"] = fmt.Sprintf("Höchstens %d Zeichen.", maxGroupLen)
+	}
+	if len([]rune(in.Alias)) > 40 {
+		errs["alias"] = "Höchstens 40 Zeichen."
 	}
 	if len([]rune(in.Notes)) > 2000 {
 		errs["notes"] = "Höchstens 2000 Zeichen."
@@ -454,6 +497,7 @@ func (c *Core) SaveInstance(in model.Instance) (model.Instance, string, map[stri
 	now := c.Now().Unix()
 	if exists {
 		in.Created, in.TokenHash, in.TokenPrefix = old.Created, old.TokenHash, old.TokenPrefix
+		in.Number, in.Thresholds, in.NoThresholds = old.Number, old.Thresholds, old.NoThresholds
 	} else {
 		in.ID, in.Created = newID(), now
 	}
@@ -461,10 +505,17 @@ func (c *Core) SaveInstance(in model.Instance) (model.Instance, string, map[stri
 		plain = newPushToken()
 		in.TokenHash, in.TokenPrefix = store.HashToken(plain), plain[:12]
 	}
+	c.mu.Lock()
+	if in.Number == 0 {
+		for _, x := range c.inst {
+			in.Number = max(in.Number, x.Number)
+		}
+		in.Number++
+	}
 	if err := c.St.Put(kindInstance, in.ID, in); err != nil {
+		c.mu.Unlock()
 		return in, "", nil, err
 	}
-	c.mu.Lock()
 	c.inst[in.ID] = in
 	st := c.st[in.ID]
 	if st == nil {
@@ -476,7 +527,7 @@ func (c *Core) SaveInstance(in model.Instance) (model.Instance, string, map[stri
 	}
 	c.mu.Unlock()
 	if !exists {
-		c.event("info", "Instanz", fmt.Sprintf("Instanz „%s“ angelegt", displayName(in, nil)), modeText(in), in.ID, false, "")
+		c.event("info", "Kunde", fmt.Sprintf("Kunde „%s“ angelegt", displayName(in, nil)), modeText(in), in.ID, false, "")
 	}
 	return in, plain, nil, nil
 }
@@ -505,7 +556,7 @@ func (c *Core) RotateToken(id string) (string, error) {
 		return "", store.ErrNotFound
 	}
 	if in.Mode != model.ModePush {
-		return "", errors.New("Nur Push-Instanzen haben einen Token der Zentrale.")
+		return "", errors.New("Einen Token der Zentrale gibt es nur bei Push.")
 	}
 	plain := newPushToken()
 	in.TokenHash, in.TokenPrefix = store.HashToken(plain), plain[:12]
@@ -515,7 +566,7 @@ func (c *Core) RotateToken(id string) (string, error) {
 	c.mu.Lock()
 	c.inst[id] = in
 	c.mu.Unlock()
-	c.event("info", "Instanz", fmt.Sprintf("Neuer Push-Token für „%s“", c.nameOf(id)), "Der alte Token gilt nicht mehr – im Container eintragen.", id, false, "")
+	c.event("info", "Kunde", fmt.Sprintf("Neuer Push-Token für „%s“", c.nameOf(id)), "Der alte Token gilt nicht mehr – im Container eintragen.", id, false, "")
 	return plain, nil
 }
 
@@ -536,7 +587,7 @@ func (c *Core) DeleteInstance(id string) error {
 	if err := c.St.DeleteInstanceData(id); err != nil {
 		return err
 	}
-	c.event("info", "Instanz", fmt.Sprintf("Instanz „%s“ gelöscht", name), "", "", false, "")
+	c.event("info", "Kunde", fmt.Sprintf("Kunde „%s“ gelöscht", name), "", "", false, "")
 	return nil
 }
 
@@ -555,9 +606,9 @@ func (c *Core) SetMaintenance(id string, until int64) error {
 		return err
 	}
 	if until > 0 {
-		c.event("info", "Instanz", fmt.Sprintf("Wartung für „%s“", c.nameOf(id)), "Bis "+time.Unix(until, 0).Format("02.01.2006 15:04")+" keine Benachrichtigungen.", id, false, "")
+		c.event("info", "Kunde", fmt.Sprintf("Wartung für „%s“", c.nameOf(id)), "Bis "+time.Unix(until, 0).Format("02.01.2006 15:04")+" keine Benachrichtigungen.", id, false, "")
 	} else {
-		c.event("info", "Instanz", fmt.Sprintf("Wartung für „%s“ beendet", c.nameOf(id)), "", id, false, "")
+		c.event("info", "Kunde", fmt.Sprintf("Wartung für „%s“ beendet", c.nameOf(id)), "", id, false, "")
 	}
 	return nil
 }
@@ -587,7 +638,7 @@ func displayName(in model.Instance, st *model.InstanceStatus) string {
 	if st != nil && st.Summary != nil && st.Summary.Instance != "" {
 		return st.Summary.Instance
 	}
-	return "Instanz " + in.ID
+	return "Kunde " + in.ID
 }
 
 func (c *Core) nameOf(id string) string {
@@ -643,9 +694,9 @@ func (c *Core) setStateLocked(in model.Instance, st *model.InstanceStatus, state
 	wantOffline := c.Settings().Alerts.Offline && !quiet
 	switch {
 	case state == model.StateOffline:
-		c.eventAsync("critical", name, "Instanz nicht erreichbar", reason, in.ID, wantOffline, "critical")
+		c.eventAsync("critical", name, "Kunde nicht erreichbar", reason, in.ID, wantOffline, "critical")
 	case prev == model.StateOffline:
-		c.eventAsync("info", name, "Instanz wieder erreichbar", "Zustand: "+stateWords[state]+".", in.ID, wantOffline, "critical")
+		c.eventAsync("info", name, "Kunde wieder erreichbar", "Zustand: "+stateWords[state]+".", in.ID, wantOffline, "critical")
 	case prev == model.StateNew:
 		// the first summary is reported by ingest
 	default:
@@ -690,7 +741,7 @@ func (c *Core) event(severity, source, title, body, instanceID string, notifyIt 
 	}
 	log.Printf("[%s] %s: %s %s", severity, source, title, strings.ReplaceAll(body, "\n", " "))
 	if notifyIt {
-		c.send(c.message(severity, source, title, body), gate)
+		c.send(c.message(severity, source, title, body), gate, instanceID)
 	}
 }
 
@@ -703,16 +754,38 @@ func (c *Core) message(severity, source, title, body string) notify.Message {
 		Host: host, URL: c.PublicURL(), Version: c.Opt.Version, Time: c.Now()}
 }
 
+// notifyOrder is how long a message waits for the one before it.
+const notifyOrder = 10 * time.Second
+
 // send delivers m in the background when a channel is on and gate passes the filter. The
 // first failure becomes a warning event; later ones are only logged until one succeeds.
-func (c *Core) send(m notify.Message, gate string) {
+// Messages of one instance keep their order ("Wieder OK" after "Kritisch"), but none waits
+// longer than notifyOrder for the one before.
+func (c *Core) send(m notify.Message, gate, instanceID string) {
 	ns := c.Settings().Notify
 	if !channelsOn(ns) || !ns.Wants(gate) {
 		return
 	}
+	done := make(chan struct{})
+	c.sentMu.Lock()
+	before := c.sent[instanceID]
+	if c.sent == nil {
+		c.sent = map[string]chan struct{}{}
+	}
+	c.sent[instanceID] = done
+	c.sentMu.Unlock()
 	c.notifyWG.Add(1)
 	go func() {
 		defer c.notifyWG.Done()
+		defer close(done)
+		if before != nil {
+			t := time.NewTimer(notifyOrder)
+			select {
+			case <-before:
+			case <-t.C:
+			}
+			t.Stop()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
 		defer cancel()
 		err := c.Notify(ctx, ns, m)

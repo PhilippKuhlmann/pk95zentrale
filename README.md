@@ -1,8 +1,8 @@
 # PK95 Monitoring Zentrale
 
-Ein Ort für alle PK95-Monitoring-Container: Jeder Kunden-Container ist hier eine **Instanz**. Die Zentrale zeigt
-alle Kunden, Geräte und Alarme zusammen, merkt, wenn ein Container schweigt, und leitet auf Wunsch die Alarme
-aller Kunden an eine Stelle weiter. Gleiches Design und gleiche Technik wie PK95 Monitoring: ein Go-Programm,
+Ein Ort für alle PK95-Monitoring-Container: Jeder Container ist hier ein **Kunde**. Die Zentrale zeigt
+alle Kunden, Geräte und Alarme zusammen, merkt, wenn ein Container schweigt, gibt Schwellwerte für alle Kunden vor,
+bringt Dashboards auf den Fernseher und leitet auf Wunsch die Alarme aller Kunden an eine Stelle weiter. Gleiches Design und gleiche Technik wie PK95 Monitoring: ein Go-Programm,
 SQLite, eigene Weboberfläche.
 
 Teil von PK95, mehr auf [pk95.de/produkte/zentrale/](https://pk95.de/produkte/zentrale/).
@@ -23,24 +23,52 @@ Kunde C: pk95monitoring ◀──GET /api/v1/summary (API-Token pk95_…, jede M
 ## Was die Zentrale zeigt
 
 - **Übersicht:** Gesamtzustand, Kacheln je Zustand (Nicht erreichbar, Kritisch, Warnung, OK, Wartung, Wartet auf
-  Daten), eine Karte je Instanz nach Ordnern, offene Alarme aller Kunden, Ereignisse.
-- **Instanzen:** Tabelle mit Filter (Zustand, Ordner, Suche). Je Instanz: Geräte-Kacheln, **Zustandsbalken über
+  Daten), eine Karte je Kunde nach Ordnern, offene Alarme aller Kunden, Ereignisse.
+- **Kunden:** Tabelle mit Filter (Zustand, Ordner, Suche), Erreichbarkeit und Alarmen der letzten 30 Tage. Je Kunde:
+  Geräte-Kacheln, **Zustandsbalken über
   7 Tage** mit Erreichbarkeit (7 und 30 Tage), Geräte mit Problemen, Gerätetabelle, Alarme (aktiv und Verlauf),
-  Verbindung (Push-URL, neuer Token, Abruf-Einstellungen), Wartungsfenster, Link ins Monitoring des Kunden.
-- **Geräte:** alle Geräte aller Kunden mit Filtern (Zustand, Instanz, Typ); der Name öffnet das Gerät im
+  Schwellwerte, eigenes Dashboard, Verbindung (Push-URL, neuer Token, Abruf-Einstellungen), Wartungsfenster, Link ins Monitoring des Kunden.
+- **Geräte:** alle Geräte aller Kunden mit Filtern (Zustand, Kunde, Typ); der Name öffnet das Gerät im
   Monitoring des Kunden.
-- **Alarme:** nicht erreichbare Instanzen und aktive Alarme aller Kunden, nach Instanz gruppiert; Verlauf.
-- **Ereignisse:** Instanz nicht erreichbar / wieder da, Zustandswechsel, neue und beendete Alarme, Änderungen.
+- **Alarme:** nicht erreichbare Kunden und aktive Alarme, nach Kunde gruppiert; Verlauf.
+- **Ereignisse:** Kunde nicht erreichbar / wieder da, Zustandswechsel, neue und beendete Alarme, Änderungen.
+
+## Dashboards und Fernseher
+
+Unter **Dashboards** stellst du Übersichten aus Kacheln zusammen: Gesamtzustand, Kundenfelder, offene Probleme, Zahl,
+Ring, Balken, Alarmverlauf, Zustandsbalken, Ereignisse, Text und Uhr. Kacheln lassen sich verschieben, vergrößern und
+kopieren; Vorlagen gibt es für den Leitstand, die Kundenwand und einen einzelnen Kunden.
+
+- **Welche Kunden:** alle, die in bestimmten Ordnern oder einzeln ausgewählte.
+- **Mit oder ohne Kundennamen:** Anonymisiert steht „Kunde 3“ (die Nummer bleibt immer gleich) oder das Kürzel, das am
+  Kunden eingetragen ist. Gerätenamen, Adressen und Meldungen werden durch die Art ersetzt („Server 2 · Festplatte“).
+  Das macht der Server: Der Browser des Fernsehers bekommt die echten Namen gar nicht erst. Selbst geschriebene
+  Überschriften und Texte bitte trotzdem prüfen, darin ersetzt die Zentrale nur bekannte Kundennamen.
+- **Fernseher:** Jeder bekommt einen eigenen geheimen Link (`/screen#…`), zeigt nur die gewählten Dashboards, wechselt
+  sie auf Wunsch durch und braucht keine Anmeldung. Er kann Anonymisierung erzwingen, aber nie aufheben. Den Link wie
+  ein Passwort behandeln; ein neuer macht den alten ungültig.
+
+## Zentrale Schwellwerte
+
+Unter **Schwellwerte** legst du Grenzen einmal für alle Kunden fest, am Kunden Abweichungen davon. Der Container bekommt
+sie mit der Antwort auf seinen nächsten Push. Es gilt der erste Treffer:
+
+eigene Schwellwerte im Container (Gerät → Profil → alle Geräte) → Abweichung für den Kunden → alle Kunden → eingebauter
+Standard
+
+Die Seite zeigt je Kunde, ob die Werte aktiv sind. Voraussetzungen: Verbindung per **Push** (beim Abruf darf die Zentrale
+nur lesen) und eine Version von PK95 Monitoring, die zentrale Schwellwerte kennt; ältere stehen auf „Update nötig“. Im
+Container lässt es sich abschalten, in der Zentrale lassen sich einzelne Kunden ausnehmen.
 
 ## Benachrichtigungen
 
 Die Container benachrichtigen ihre eigenen Empfänger. Die Zentrale ergänzt, was nur sie sieht:
 
-- **Instanz nicht erreichbar** (kritisch): drei Intervalle (mindestens 5 Minuten) keine Zusammenfassung oder der
+- **Kunde nicht erreichbar** (kritisch): drei Intervalle (mindestens 5 Minuten) keine Zusammenfassung oder der
   Abruf schlägt fehl – und „wieder erreichbar“, wenn sie zurück ist. Standardmäßig an.
-- **Alarme weiterleiten** (optional): neue Alarme und „Wieder OK“ aller Instanzen, nur kritische oder alle.
+- **Alarme weiterleiten** (optional): neue Alarme und „Wieder OK“ aller Kunden, nur kritische oder alle.
 
-Keine Benachrichtigungen für deaktivierte Instanzen, Instanzen mit „Keine Benachrichtigungen“ und während eines
+Keine Benachrichtigungen für deaktivierte Kunden, Kunden mit „Keine Benachrichtigungen“ und während eines
 Wartungsfensters. Wege: E-Mail, Telegram, ntfy, Gotify, Webhook (derselbe Code wie in PK95 Monitoring).
 
 ## Schnellstart (Docker)
@@ -72,13 +100,13 @@ nicht für Push).
 
 ## Kunden anbinden
 
-**Push:** Zentrale → *Instanz hinzufügen* → „Push vom Container“. Der Dialog zeigt URL und Token (nur einmal). Im
+**Push:** Zentrale → *Kunden hinzufügen* → „Push vom Container“. Der Dialog zeigt URL und Token (nur einmal). Im
 PK95 Monitoring des Kunden unter *Einstellungen → Schnittstellen → Zentrale* „Zusammenfassung an die Zentrale
 senden“ einschalten, URL (`https://zentrale.example.com/api/v1/push`), Token und Intervall eintragen. Bleibt der
 Name leer, wird er mit der ersten Zusammenfassung aus dem Container übernommen.
 
 **Abruf:** Im PK95 Monitoring des Kunden unter *Einstellungen → Schnittstellen* einen API-Token erstellen.
-Zentrale → *Instanz hinzufügen* → „Abruf durch die Zentrale“: Adresse des Containers
+Zentrale → *Kunden hinzufügen* → „Abruf durch die Zentrale“: Adresse des Containers
 (`https://monitor.kunde.example:8443`), API-Token, „Verbindung testen“, bei selbst signiertem Zertifikat den
 Fingerabdruck übernehmen.
 
@@ -100,13 +128,16 @@ Fingerabdruck übernehmen.
 
 Sitzungs-API der Oberfläche (Cookie, ändernde Anfragen brauchen `X-PK95: 1`): `/api/overview`,
 `/api/instances[/{id}]`, `/api/instances/probe`, `/api/instances/{id}/token|pull|maintenance|timeline|devices/{dev}`,
-`/api/devices`, `/api/alerts`, `/api/events`, `/api/settings`, `/api/system`.
+`/api/instances/{id}/thresholds`, `/api/thresholds`, `/api/dashboards[/{id}[/data|preview|screen]]`,
+`/api/screens[/{id}[/link]]`, `/api/devices`, `/api/alerts`, `/api/events`, `/api/settings`, `/api/system`. Fernseher
+lesen mit ihrem geheimen Link nur `/api/screen` und `/api/screen/boards/{id}`.
 
 Push-Endpunkt für die Container: `POST /api/v1/push` mit `Authorization: Bearer pk95z_…` und der Zusammenfassung
-von PK95 Monitoring (`model.Summary`, bis 16 MB). Antworten: `200 {"ok":true}`, `401` (Token unbekannt), `403`
-(Instanz deaktiviert), `422` (keine Zusammenfassung), `429` (10 Fehlversuche in 15 Minuten von einer Adresse).
+von PK95 Monitoring (`model.Summary`, bis 16 MB). Antworten: `200 {"ok":true,"thresholds":{"rev":…,"list":[…]}}`
+(die zentralen Schwellwerte für diesen Kunden), `401` (Token unbekannt), `403`
+(Kunde deaktiviert), `422` (keine Zusammenfassung), `429` (10 Fehlversuche in 15 Minuten von einer Adresse).
 
-## Zustände einer Instanz
+## Zustände eines Kunden
 
 | Zustand | Bedeutung |
 |---|---|
@@ -128,7 +159,7 @@ docker run --rm -p 8080:8080 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95zentrale
 
 Anmeldung: Benutzer `demo`, Passwort `pk95-demo-2026` (steht auch auf der Anmeldeseite).
 
-- **Beispieldaten:** neun erfundene Kunden mit Verlauf über 30 Tage, bei jedem Start neu in einem temporären
+- **Beispieldaten:** neun erfundene Kunden mit Verlauf über 30 Tage und fünf Dashboards (mit Namen und anonymisiert), bei jedem Start neu in einem temporären
   Verzeichnis. `/data` wird nicht benutzt, ein Einrichtungscode ist nicht nötig. Die Adressen stammen aus den
   Beispielbereichen (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `.example`).
 - **Nur lesen:** Vor allen Routen liegt eine Sperre (`internal/api/demo.go`). Alles außer Lesen, An- und Abmelden
@@ -147,7 +178,7 @@ Anmeldung: Benutzer `demo`, Passwort `pk95-demo-2026` (steht auch auf der Anmeld
 
 ```bash
 make test        # go test -race ./...
-make check       # vet, gofmt, node --check web/app.js
+make check       # vet, gofmt, node --check web/app.js und web/boards.js
 make demo        # http://127.0.0.1:18097, Einrichtungscode in data/demo/setup-code
 PK95_DEMO=1 go run .   # öffentliche Demo auf http://127.0.0.1:8080
 ```
