@@ -18,6 +18,23 @@ type Summary struct {
 	Counts   map[string]int  `json:"counts"` // ok, warn, crit, unknown, maintenance, disabled
 	Devices  []DeviceSummary `json:"devices"`
 	Alerts   []Alert         `json:"alerts"` // active alerts
+	// Central is what the container does with the thresholds of the Zentrale (only in a push,
+	// nil from versions that do not know them).
+	Central *CentralReport `json:"central,omitempty"`
+}
+
+// CentralReport tells the Zentrale which of its thresholds a container uses.
+type CentralReport struct {
+	Accept bool     `json:"accept"` // the container is set to take them over
+	Rev    string   `json:"rev"`    // CentralThresholds.Rev it uses, "" = none yet
+	Local  []string `json:"local"`  // metrics of them that the container's own thresholds override
+}
+
+// CentralThresholds is the part of the answer to a push that sets the thresholds of the
+// Zentrale in a container. An empty list takes them back.
+type CentralThresholds struct {
+	Rev  string      `json:"rev"`
+	List []Threshold `json:"list"`
 }
 
 // DeviceSummary is one device of a container.
@@ -33,6 +50,10 @@ type DeviceSummary struct {
 	Message     string         `json:"message"`
 	LastSeen    int64          `json:"last_seen"`
 	Checks      map[string]int `json:"checks"` // count per state
+	// Latest load in percent, nil when unknown or from older containers; Disk is the fullest one.
+	CPU  *float64 `json:"cpu,omitempty"`
+	Mem  *float64 `json:"mem,omitempty"`
+	Disk *float64 `json:"disk,omitempty"`
 }
 
 // Alert is an alert of a container (active while Ended is 0).
@@ -48,6 +69,8 @@ type Alert struct {
 	Ended      int64  `json:"ended,omitempty"`
 	AckedBy    string `json:"acked_by,omitempty"`
 	AckedAt    int64  `json:"acked_at,omitempty"`
+	// Held: the container still waits with the notification and drops the alert when it ends before.
+	Held bool `json:"held,omitempty"`
 }
 
 // ---- Zentrale ----
@@ -97,6 +120,16 @@ type Instance struct {
 	Insecure    bool   `json:"insecure"`    // accept any certificate (not recommended)
 
 	Created int64 `json:"created"`
+
+	// Number is given once and never changes; anonymous dashboards show "Kunde <Number>", or
+	// Alias when set, instead of the name.
+	Number int    `json:"number"`
+	Alias  string `json:"alias"`
+
+	// Thresholds of this customer, instead of the ones for all customers with the same metric.
+	Thresholds []Threshold `json:"thresholds"`
+	// NoThresholds: the container gets no thresholds from the Zentrale.
+	NoThresholds bool `json:"no_thresholds"`
 }
 
 // InstanceStatus is the runtime state of an instance, persisted with the last summary.

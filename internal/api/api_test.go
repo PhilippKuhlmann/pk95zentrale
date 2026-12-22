@@ -86,7 +86,7 @@ func TestRoutesNeedSession(t *testing.T) {
 	e := newTEnv(t)
 	for _, r := range e.s.routeList {
 		if r.access != "session" {
-			if r.access != "public" && r.access != "push" {
+			if r.access != "public" && r.access != "push" && r.access != "screen" {
 				t.Errorf("unknown access %q for %s", r.access, r.pattern)
 			}
 			continue

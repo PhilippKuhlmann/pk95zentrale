@@ -132,7 +132,7 @@ func TestOfflineAndBack(t *testing.T) {
 		t.Fatalf("want warn, got %s", r.State)
 	}
 	got := strings.Join(e.rec.titles(), "|")
-	if got != "Instanz nicht erreichbar|Instanz wieder erreichbar" {
+	if got != "Kunde nicht erreichbar|Kunde wieder erreichbar" {
 		t.Fatalf("notifications: %s", got)
 	}
 	segs, err := e.c.Timeline(context.Background(), in.ID, e.now.Add(-time.Hour).Unix())
@@ -163,7 +163,7 @@ func TestOfflineQuietInMaintenance(t *testing.T) {
 // An outage that begins in a maintenance window is reported when the window ends and the
 // instance is still away.
 func TestOfflineReportedAfterMaintenance(t *testing.T) {
-	const alert = "Instanz nicht erreichbar"
+	const alert = "Kunde nicht erreichbar"
 	for _, tc := range []struct {
 		name string
 		do   func(e *env, id string) // from ten minutes into the window on, the instance offline
@@ -174,7 +174,7 @@ func TestOfflineReportedAfterMaintenance(t *testing.T) {
 			e.pass(51 * time.Minute)
 			e.pass(time.Hour)
 			_ = e.c.Ingest(id, summary("ok"), "")
-		}, alert + "|Instanz wieder erreichbar"},
+		}, alert + "|Kunde wieder erreichbar"},
 		{"ended by hand", func(e *env, id string) { _ = e.c.SetMaintenance(id, 0); e.pass(0) }, alert},
 		{"extended", func(e *env, id string) {
 			_ = e.c.SetMaintenance(id, e.now.Add(2*time.Hour).Unix())
@@ -241,7 +241,7 @@ func TestOfflineBeforeMaintenanceReportedOnce(t *testing.T) {
 	e.pass(10 * time.Minute)
 	_ = e.c.SetMaintenance(in.ID, e.now.Add(time.Hour).Unix())
 	e.pass(2 * time.Hour)
-	if got := strings.Join(e.rec.titles(), "|"); got != "Instanz nicht erreichbar" {
+	if got := strings.Join(e.rec.titles(), "|"); got != "Kunde nicht erreichbar" {
 		t.Fatalf("notifications: %s", got)
 	}
 }

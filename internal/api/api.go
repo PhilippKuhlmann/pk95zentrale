@@ -35,6 +35,7 @@ const (
 type Options struct {
 	Secure      bool   // served over HTTPS (session cookie with Secure)
 	Fingerprint string // SHA-256 of the server certificate (AA:BB:…), "" without TLS
+	PubKeyPin   string // base64 SHA-256 of its public key
 	Trusted     bool   // the certificate is trusted by the system CAs
 	// TrustedProxies (PK95_TRUSTED_PROXIES): only their X-Forwarded-* headers count. Empty =
 	// those of every loopback or private peer.
@@ -52,6 +53,7 @@ type Server struct {
 	mux *http.ServeMux
 
 	limMu sync.Mutex
+	hits  map[string]*window     // requests of screens per IP
 	fails map[string][]time.Time // failed logins, setup codes and push tokens per IP
 
 	setupMu sync.Mutex
@@ -63,12 +65,12 @@ type Server struct {
 
 type route struct {
 	pattern string
-	access  string // "public", "session", "push"
+	access  string // "public", "session", "push", "screen"
 }
 
 // New builds the handler.
 func New(c *core.Core, web fs.FS, opt Options) *Server {
-	s := &Server{C: c, Web: web, Opt: opt, mux: http.NewServeMux(), fails: map[string][]time.Time{}}
+	s := &Server{C: c, Web: web, Opt: opt, mux: http.NewServeMux(), fails: map[string][]time.Time{}, hits: map[string]*window{}}
 	s.routes()
 	return s
 }
@@ -104,6 +106,14 @@ func (s *Server) routes() {
 	s.routeList = append(s.routeList, route{"POST /api/v1/push", "push"})
 	m.HandleFunc("POST /api/v1/push", s.push)
 
+	// dashboards on a TV (secret of the screen's link)
+	tv := func(pattern string, h func(http.ResponseWriter, *http.Request, store.Screen)) {
+		s.routeList = append(s.routeList, route{pattern, "screen"})
+		m.HandleFunc(pattern, s.screen(h))
+	}
+	tv("GET /api/screen", s.screenConfig)
+	tv("GET /api/screen/boards/{id}", s.screenData)
+
 	a := func(pattern string, h http.HandlerFunc) {
 		s.routeList = append(s.routeList, route{pattern, "session"})
 		m.Handle(pattern, s.auth(h))
@@ -120,6 +130,20 @@ func (s *Server) routes() {
 	a("POST /api/instances/{id}/maintenance", s.maintenance)
 	a("GET /api/instances/{id}/timeline", s.timeline)
 	a("GET /api/instances/{id}/devices/{dev}", s.remoteDevice)
+	a("PUT /api/instances/{id}/thresholds", s.saveInstanceThresholds)
+	a("GET /api/thresholds", s.getThresholds)
+	a("GET /api/dashboards", s.listBoards)
+	a("POST /api/dashboards", s.saveBoard)
+	a("PUT /api/dashboards/{id}", s.saveBoard)
+	a("DELETE /api/dashboards/{id}", s.deleteBoard)
+	a("GET /api/dashboards/{id}/data", s.boardData)
+	a("GET /api/dashboards/{id}/preview", s.previewTile)
+	a("GET /api/dashboards/{id}/screen", s.boardScreen)
+	a("GET /api/screens", s.listScreens)
+	a("POST /api/screens", s.saveScreen)
+	a("PUT /api/screens/{id}", s.saveScreen)
+	a("DELETE /api/screens/{id}", s.deleteScreen)
+	a("POST /api/screens/{id}/link", s.rotateScreen)
 	a("GET /api/devices", s.devices)
 	a("GET /api/alerts", s.alerts)
 	a("GET /api/events", s.events)
@@ -521,11 +545,11 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.failed(ip)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="pk95zentrale", error="invalid_token"`)
-		writeErr(w, http.StatusUnauthorized, "Token unbekannt. Push-Token der Instanz in der Zentrale nachsehen oder neu erzeugen.")
+		writeErr(w, http.StatusUnauthorized, "Token unbekannt. Push-Token des Kunden in der Zentrale nachsehen oder neu erzeugen.")
 		return
 	}
 	if !in.Enabled {
-		writeErr(w, http.StatusForbidden, "Instanz ist in der Zentrale deaktiviert.")
+		writeErr(w, http.StatusForbidden, "Der Kunde ist in der Zentrale deaktiviert.")
 		return
 	}
 	var sum model.Summary
@@ -534,13 +558,19 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.C.Ingest(in.ID, sum, ip); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "Instanz nicht gefunden.")
+			writeErr(w, http.StatusNotFound, "Kunde nicht gefunden.")
 			return
 		}
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	ok(w)
+	// The answer brings the container the thresholds of the Zentrale (older versions ignore it).
+	th, err := s.C.PolicyFor(in.ID)
+	if err != nil {
+		internalErr(w, "push: thresholds", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "thresholds": th})
 }
 
 // ---- static ----

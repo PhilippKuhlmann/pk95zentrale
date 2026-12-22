@@ -88,6 +88,20 @@ CREATE TABLE alerts (
 CREATE INDEX alerts_ended ON alerts (ended);
 CREATE INDEX alerts_instance ON alerts (instance_id, id);
 `,
+	`
+CREATE TABLE screens (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT    NOT NULL,
+	token_hash TEXT    NOT NULL UNIQUE,
+	boards     TEXT    NOT NULL,
+	seconds    INTEGER NOT NULL,
+	theme      TEXT    NOT NULL,
+	anonymous  INTEGER NOT NULL DEFAULT 0,
+	created    INTEGER NOT NULL,
+	last_seen  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX alerts_started ON alerts (started);
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.

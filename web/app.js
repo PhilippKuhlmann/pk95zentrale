@@ -3,6 +3,9 @@
 "use strict";
 
 const ICONS = {
+"move": "M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5",
+"reduce": "M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25",
+"enlarge": "M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15",
 "home": "M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.250c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25",
 "apps": "M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z",
 "server": "M21.75 17.25v-.228a4.5 4.5 0 00-.12-1.03l-2.268-9.64a3.375 3.375 0 00-3.285-2.602H7.923a3.375 3.375 0 00-3.285 2.602l-2.268 9.64a4.5 4.5 0 00-.12 1.03v.228m19.5 0a3 3 0 01-3 3H5.25a3 3 0 01-3-3m19.5 0a3 3 0 00-3-3H5.25a3 3 0 00-3 3m16.5 0h.008v.008h-.008v-.008zm-3 0h.008v.008h-.008v-.008z",
@@ -377,8 +380,8 @@ const loadingPanel = () => `<div class="panel flex"><span class="spinner"></span
 // =====================================================================================
 
 // ---------- labels ----------
-const TYPE_LABELS = { proxmox: "Proxmox VE", agent: "Agent", snmp: "SNMP", nut: "USV (NUT)", net: "Netzwerk" };
-const TYPE_ICONS = { proxmox: "server", agent: "desktop", snmp: "signal", nut: "bolt", net: "globe" };
+const TYPE_LABELS = { proxmox: "Proxmox VE", agent: "Agent", snmp: "SNMP", nut: "USV (NUT)", net: "Netzwerk", veeam: "Veeam", pbs: "Proxmox Backup Server", redfish: "Hardware (Redfish)", m365: "Microsoft 365", unifi: "UniFi-Konsole", opnsense: "OPNsense" };
+const TYPE_ICONS = { proxmox: "server", agent: "desktop", snmp: "signal", nut: "bolt", net: "globe", veeam: "archive", pbs: "archive", redfish: "cpu", m365: "apps", unifi: "signal", opnsense: "shield" };
 // device states (as the containers report them)
 const STATES = { ok: ["OK", "green"], warn: ["Warnung", "amber"], crit: ["Kritisch", "rose"], unknown: ["Unbekannt", ""], maintenance: ["Wartung", "blue"], disabled: ["Deaktiviert", ""] };
 const RANK = { ok: 0, disabled: 0, maintenance: 0, unknown: 1, warn: 2, crit: 3 };
@@ -429,12 +432,15 @@ let pageToken = 0;
 
 const NAV = [
   { path: "/", label: "Übersicht", icon: "home" },
-  { head: "Kunden" },
-  { path: "/instances", label: "Instanzen", icon: "apps" },
+  { head: "Überwachung" },
+  { path: "/instances", label: "Kunden", icon: "apps" },
   { path: "/devices", label: "Geräte", icon: "server" },
   { path: "/alerts", label: "Alarme", icon: "bell" },
   { path: "/events", label: "Ereignisse", icon: "list" },
+  { path: "/dashboards", label: "Dashboards", icon: "chart" },
+  { path: "/screens", label: "Fernseher", icon: "desktop" },
   { head: "Einrichtung" },
+  { path: "/thresholds", label: "Schwellwerte", icon: "pulse" },
   { path: "/settings", label: "Einstellungen", icon: "cog" },
 ];
 
@@ -540,7 +546,7 @@ function drawAlertInd() {
   a.classList.toggle("warn", !crit && n > 0);
   const c = qs(".alert-count", a);
   c.hidden = !n; c.textContent = n > 99 ? "99+" : String(n);
-  const t = n ? [offline ? `${offline} ${offline === 1 ? "Instanz" : "Instanzen"} nicht erreichbar` : "", alerts.length ? `${alerts.length} offene ${alerts.length === 1 ? "Alarm" : "Alarme"}` : ""].filter(Boolean).join(", ") : "Keine offenen Alarme";
+  const t = n ? [offline ? `${offline} ${offline === 1 ? "Kunde" : "Kunden"} nicht erreichbar` : "", alerts.length ? `${alerts.length} offene ${alerts.length === 1 ? "Alarm" : "Alarme"}` : ""].filter(Boolean).join(", ") : "Keine offenen Alarme";
   a.title = t; a.setAttribute("aria-label", t);
 }
 
@@ -554,10 +560,12 @@ const PAGES = {};
 function route(p) {
   if (PAGES[p]) return PAGES[p];
   if (/^\/instances\/[^/]+$/.test(p)) return PAGES["/instances/:id"];
+  if (/^\/dashboards\/[^/]+$/.test(p)) return PAGES["/dashboards"];
   return PAGES["/"];
 }
 
 async function render() {
+  if (location.pathname === "/screen") return screenPage(); // a TV, without an account (boards.js)
   clearTimeout(pageTimer);
   pageToken++;
   if (!state.user) {
@@ -571,6 +579,8 @@ async function render() {
     }
   }
   if (!state.user) { clearTimeout(ovTimer); state.ov = null; state.ovAt = 0; document.body.classList.remove("collapsed"); return state.setup ? setupPage() : loginPage(); }
+  const tv = /^\/tv\/([^/]+)$/.exec(location.pathname);
+  if (tv) return screenPage(decodeURIComponent(tv[1]));
   if (!qs(".topbar")) shell();
   else {
     qsa(".nav-link").forEach((a) => {
@@ -614,7 +624,7 @@ function loginPage() {
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
-      <button class="btn block" type="submit">Anmelden</button></form>`, "Alle PK95-Monitoring-Instanzen deiner Kunden an einem Ort.");
+      <button class="btn block" type="submit">Anmelden</button></form>`, "Das PK95 Monitoring aller deiner Kunden an einem Ort.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form");
   qs("input", form).focus();
@@ -632,7 +642,7 @@ function setupPage() {
       ${field({ name: "code", label: "Einrichtungscode", placeholder: "ABCD-EFGH", mono: true })}
       ${field({ name: "username", label: "Benutzername für dich", value: "admin", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", hint: "Mindestens 10 Zeichen.", autocomplete: "new-password" })}
-      <button class="btn block" type="submit">Konto anlegen und starten</button></form>`, "Danach trägst du deine PK95-Monitoring-Container als Instanzen ein.");
+      <button class="btn block" type="submit">Konto anlegen und starten</button></form>`, "Danach trägst du deine Kunden mit ihren PK95-Monitoring-Containern ein.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form");
   qs("input", form).focus();
@@ -716,13 +726,13 @@ PAGES["/"] = async (el, token) => {
     const r = fresh || Date.now() - state.ovAt > 5000 || !state.ov ? await loadOverview() : state.ov;
     if (token !== pageToken) return;
     const list = r.instances || [], alerts = r.alerts || [], c = r.counts || {}, dv = r.devices || {};
-    const head = (sub) => pageHead("Übersicht", sub, `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button><button class="btn" type="button" data-add>${icon("plus")} Instanz hinzufügen</button>`);
+    const head = (sub) => pageHead("Übersicht", sub, `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button><button class="btn" type="button" data-add>${icon("plus")} Kunden hinzufügen</button>`);
     if (!list.length) {
-      el.innerHTML = `<div class="dash">` + head("Noch keine Instanz eingetragen.") +
-        empty("Noch keine Instanzen", "Jeder PK95-Monitoring-Container eines Kunden ist hier eine Instanz. Die Zentrale zeigt dann alle Kunden, Geräte und Alarme zusammen und meldet, wenn ein Container schweigt.",
-          `<div class="flex" style="justify-content:center;margin-top:8px"><button class="btn" type="button" data-add2>${icon("plus")} Instanz hinzufügen</button></div>`, "apps") +
+      el.innerHTML = `<div class="dash">` + head("Noch kein Kunde eingetragen.") +
+        empty("Noch keine Kunden", "Jeder Kunde hat seinen eigenen PK95-Monitoring-Container. Trag sie hier ein: Die Zentrale zeigt dann alle Kunden, Geräte und Alarme zusammen und meldet, wenn ein Container schweigt.",
+          `<div class="flex" style="justify-content:center;margin-top:8px"><button class="btn" type="button" data-add2>${icon("plus")} Kunden hinzufügen</button></div>`, "apps") +
         `<div class="panel"><div class="panel-head"><div class="panel-title">So kommen die Daten an</div></div><ol class="steps">
-          <li><span><b>Push (empfohlen)</b> – der Container schickt seine Zusammenfassung selbst, auch hinter einer Firewall beim Kunden. Instanz hier anlegen, dann im Container unter <i>Einstellungen → Schnittstellen → Zentrale</i> die angezeigte URL und den Token eintragen.</span></li>
+          <li><span><b>Push (empfohlen)</b> – der Container schickt seine Zusammenfassung selbst, auch hinter einer Firewall beim Kunden. Kunden hier anlegen, dann im Container unter <i>Einstellungen → Schnittstellen → Zentrale</i> die angezeigte URL und den Token eintragen.</span></li>
           <li><span><b>Abruf</b> – die Zentrale holt die Zusammenfassung über die API des Containers. Im Container unter <i>Einstellungen → Schnittstellen</i> einen API-Token erstellen und hier mit der Adresse eintragen. Bei Abruf zeigt die Zentrale auch die einzelnen Checks eines Geräts.</span></li>
           <li><span><b>Benachrichtigungen</b> unter <a href="/settings#notify" data-go>Einstellungen</a> einrichten – die Zentrale meldet vor allem, wenn ein Container nicht mehr erreichbar ist.</span></li></ol></div></div>`;
       qsa("[data-add], [data-add2]", el).forEach((b) => b.onclick = () => instanceForm(null));
@@ -733,7 +743,7 @@ PAGES["/"] = async (el, token) => {
     const off = int(c.offline), crit = int(c.crit), warn = int(c.warn);
     const tone = off || crit ? "error" : warn ? "warning" : "ok";
     const bad = active.filter((x) => ["offline", "crit", "warn"].includes(x.state)).sort(byIState);
-    const headline = tone === "ok" ? "Alles in Ordnung" : [off ? `${off} ${off === 1 ? "Instanz" : "Instanzen"} nicht erreichbar` : "", crit ? `${crit} kritisch` : "", warn ? `${warn} mit Warnung` : ""].filter(Boolean).join(" · ");
+    const headline = tone === "ok" ? "Alles in Ordnung" : [off ? `${off} ${off === 1 ? "Kunde" : "Kunden"} nicht erreichbar` : "", crit ? `${crit} kritisch` : "", warn ? `${warn} mit Warnung` : ""].filter(Boolean).join(" · ");
     const devTotal = Object.entries(dv).filter(([k]) => k !== "disabled").reduce((a, [, n]) => a + int(n), 0);
     const open = alerts.filter((a) => !a.acked_by);
     const fact = (label, value, sub) => `<div class="hero-fact"><dt>${esc(label)}</dt><dd>${value}</dd>${sub ? `<div class="hero-fact-sub">${sub}</div>` : ""}</div>`;
@@ -742,15 +752,15 @@ PAGES["/"] = async (el, token) => {
     const hero = `<section class="hero ${tone}" aria-live="polite">
         <div class="hero-main"><span class="hero-ic">${icon(tone === "ok" ? "check" : tone === "error" ? "x" : "warn")}</span>
           <div class="hero-text"><h2>${esc(headline)}</h2>
-            ${tone === "ok" ? `<p>Alle Instanzen melden sich, keine kritischen Geräte.${int(c.new) ? ` ${int(c.new)} ${int(c.new) === 1 ? "Instanz wartet" : "Instanzen warten"} noch auf die erste Zusammenfassung.` : ""}</p>` :
+            ${tone === "ok" ? `<p>Alle Kunden melden sich, keine kritischen Geräte.${int(c.new) ? ` ${int(c.new)} ${int(c.new) === 1 ? "Kunde wartet" : "Kunden warten"} noch auf die erste Zusammenfassung.` : ""}</p>` :
               `<ul class="hero-list">${bad.slice(0, 6).map((x) => `<li><a href="${instHref(x.id)}" data-go><span class="sdot ${ISDOT[x.state]}"></span><span><b>${esc(x.name)}</b>: ${esc(badText(x))}</span>${icon("arrow-right")}</a></li>`).join("")}
               ${bad.length > 6 ? `<li><a href="/instances?state=bad" data-go><span class="sdot"></span><span>und ${bad.length - 6} weitere</span>${icon("arrow-right")}</a></li>` : ""}</ul>`}</div></div>
         <dl class="hero-facts">
-          ${fact("Instanzen", String(active.length), list.length - active.length ? `${list.length - active.length} deaktiviert` : `in ${nGroups} ${nGroups === 1 ? "Ordner" : "Ordnern"}`)}
+          ${fact("Kunden", String(active.length), list.length - active.length ? `${list.length - active.length} deaktiviert` : `in ${nGroups} ${nGroups === 1 ? "Ordner" : "Ordnern"}`)}
           ${fact("Geräte", String(devTotal), `<a href="/devices?state=bad" data-go>${int(dv.crit)} kritisch · ${int(dv.warn)} Warnung</a>`)}
           ${fact("Offene Alarme", String(open.length), alerts.length - open.length ? `${alerts.length - open.length} quittiert` : open.length ? `${open.filter((a) => a.severity === "crit").length} kritisch` : "keine")}
         </dl></section>`;
-    const tiles = `<div class="tiles six">${TILES.map(([k, ic, l, t]) => `<a class="tile ${int(c[k]) ? t : ""}" href="/instances?state=${k}" data-go title="Instanzen mit Zustand „${l}“"><span class="ti">${icon(ic)}</span><span class="tx"><span class="tv">${int(c[k])}</span><span class="tl">${l}</span></span></a>`).join("")}</div>`;
+    const tiles = `<div class="tiles six">${TILES.map(([k, ic, l, t]) => `<a class="tile ${int(c[k]) ? t : ""}" href="/instances?state=${k}" data-go title="Kunden mit Zustand „${l}“"><span class="ti">${icon(ic)}</span><span class="tx"><span class="tv">${int(c[k])}</span><span class="tl">${l}</span></span></a>`).join("")}</div>`;
 
     const groups = groupBy([...list].sort(byName), (x) => x.group || "");
     groups.sort(([a], [b]) => (a === "") - (b === "") || a.localeCompare(b, "de"));
@@ -794,17 +804,17 @@ PAGES["/instances"] = async (el, token) => {
     const list = rows.filter((x) => stateMatch(f.state, x.state) && (!f.group || (f.group === "-" ? !x.group : x.group === f.group || x.group.startsWith(f.group + "/")))
       && (!q || [x.name, x.remote, x.group, x.url].some((v) => String(v || "").toLowerCase().includes(q)))).sort(byIState);
     qs("[data-gsel]", el).innerHTML = `<option value="">Alle Ordner</option><option value="-" ${f.group === "-" ? "selected" : ""}>Ohne Ordner</option>${groups.map((g) => `<option ${g === f.group ? "selected" : ""}>${esc(g)}</option>`).join("")}`;
-    qs("[data-list]", el).innerHTML = !rows.length ? empty("Noch keine Instanzen", "Trag deinen ersten PK95-Monitoring-Container ein.", `<div style="margin-top:8px"><button class="btn" type="button" data-add2>${icon("plus")} Instanz hinzufügen</button></div>`, "apps")
+    qs("[data-list]", el).innerHTML = !rows.length ? empty("Noch keine Kunden", "Trag deinen ersten Kunden mit seinem PK95-Monitoring-Container ein.", `<div style="margin-top:8px"><button class="btn" type="button" data-add2>${icon("plus")} Kunden hinzufügen</button></div>`, "apps")
       : !list.length ? empty("Keine Treffer", "Filter ändern oder zurücksetzen.", "", "search")
-      : `<div class="panel flush"><div class="table-wrap"><table class="resp inst-table"><thead><tr><th>Zustand</th><th>Instanz</th><th>Geräte</th><th>Alarme</th><th>Verbindung</th><th>Version</th><th>Letzte Daten</th></tr></thead><tbody>
+      : `<div class="panel flush"><div class="table-wrap"><table class="resp inst-table"><thead><tr><th>Zustand</th><th>Kunde</th><th>Geräte</th><th>Alarme</th><th title="Anteil der Zeit, in der sich der Container gemeldet hat">Erreichbar 30 T.</th><th title="Neue Alarme der letzten 30 Tage">Alarme 30 T.</th><th>Verbindung</th><th>Letzte Daten</th></tr></thead><tbody>
         ${list.map((x) => `<tr class="row-link" data-href="${instHref(x.id)}">
           <td data-l="Zustand">${iPill(x.state)}</td>
-          <td data-l="Instanz"><a class="t-main" href="${instHref(x.id)}" data-go>${esc(x.name)}</a>${x.group ? ` <span class="tag">${esc(x.group)}</span>` : ""}
+          <td data-l="Kunde"><a class="t-main" href="${instHref(x.id)}" data-go>${esc(x.name)}</a>${x.group ? ` <span class="tag">${esc(x.group)}</span>` : ""}
             <div class="t-sub">${x.raw === "offline" || x.error ? `<span class="cs-crit">${esc(x.error || "Keine Zusammenfassung mehr")}</span>` : esc((x.problems || [])[0] || (x.remote && x.remote !== x.name ? x.remote : ""))}</div></td>
           <td data-l="Geräte" class="bar-cell">${int(x.devices) ? `${countBar(x.counts)}<div class="t-sub">${checksSummary(x.counts)}</div>` : '<span class="muted">—</span>'}</td>
           <td data-l="Alarme">${int(x.alerts) ? `${int(x.crit) ? pill(`${int(x.crit)} kritisch`, "rose") : ""} ${int(x.alerts) - int(x.crit) - int(x.acked) > 0 ? pill(`${int(x.alerts) - int(x.crit) - int(x.acked)} Warnung`, "amber") : ""}${int(x.acked) ? ` <span class="muted small">${int(x.acked)} quittiert</span>` : ""}` : '<span class="muted">—</span>'}</td>
-          <td data-l="Verbindung" class="nowrap">${esc(MODE_LABELS[x.mode] || x.mode)} <span class="muted small">alle ${int(x.interval)} Min.</span></td>
-          <td data-l="Version" class="nowrap small">${x.version ? "v" + esc(x.version) : '<span class="muted">—</span>'}</td>
+          <td data-l="Erreichbar 30 T." class="nowrap"><span class="${availCls(x.avail_30d)}">${fmtAvail(x.avail_30d)}</span></td><td data-l="Alarme 30 T.">${int(x.alerts_30d) || '<span class="muted">—</span>'}</td>
+          <td data-l="Verbindung" class="nowrap">${esc(MODE_LABELS[x.mode] || x.mode)} <span class="muted small">alle ${int(x.interval)} Min.</span>${x.version ? `<div class="t-sub">v${esc(x.version)}</div>` : ""}</td>
           <td data-l="Letzte Daten" class="nowrap small" title="${esc(fmtTime(x.last_seen, true))}">${esc(fmtAgo(x.last_seen))}</td></tr>`).join("")}
       </tbody></table></div></div>`;
     const b = qs("[data-add2]", el);
@@ -813,8 +823,8 @@ PAGES["/instances"] = async (el, token) => {
     for (const [k, v] of Object.entries(f)) if (v) qsp.set(k, v);
     history.replaceState({}, "", "/instances" + (qsp.toString() ? "?" + qsp : ""));
   };
-  const load = async () => { const r = await GET("/api/instances"); if (token !== pageToken) return; rows = r.instances || []; draw(); };
-  el.innerHTML = pageHead("Instanzen", "Jeder PK95-Monitoring-Container eines Kunden. Push: der Container meldet sich selbst. Abruf: die Zentrale fragt seine API ab.", `<button class="btn" type="button" data-add>${icon("plus")} Instanz hinzufügen</button>`) +
+  const load = async () => { const r = await GET("/api/instances?stats=1"); if (token !== pageToken) return; rows = r.instances || []; draw(); };
+  el.innerHTML = pageHead("Kunden", "Jeder Kunde hat seinen eigenen PK95-Monitoring-Container. Push: der Container meldet sich selbst. Abruf: die Zentrale fragt seine API ab.", `<button class="btn" type="button" data-add>${icon("plus")} Kunden hinzufügen</button>`) +
     `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-q placeholder="Suchen …" aria-label="Suchen" value="${esc(f.q)}">
       <select data-ssel aria-label="Zustand">${IFILTERS.map(([v, l]) => `<option value="${v}" ${v === f.state ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select data-gsel aria-label="Ordner"></select></div><div data-list>${loadingPanel()}</div>`;
@@ -832,7 +842,7 @@ function instanceForm(inst, done) {
   const v = inst || { mode: "push", interval: 0, enabled: true };
   const groups = [...new Set(((state.ov && state.ov.instances) || []).map((x) => x.group).filter(Boolean))].sort();
   return formDialog({
-    title: isNew ? "Instanz hinzufügen" : `„${v.name}“ bearbeiten`, ic: isNew ? "plus" : "pencil", button: isNew ? "Hinzufügen" : "Speichern",
+    title: isNew ? "Kunden hinzufügen" : `„${v.name}“ bearbeiten`, ic: isNew ? "plus" : "pencil", button: isNew ? "Hinzufügen" : "Speichern",
     text: isNew ? "Ein PK95-Monitoring-Container eines Kunden." : "",
     fields: [
       { name: "mode", label: "Wie kommen die Daten an?", type: "radio", value: v.mode, options: [
@@ -840,7 +850,8 @@ function instanceForm(inst, done) {
         ["pull", "Abruf durch die Zentrale", "Die Zentrale fragt die API des Containers ab (API-Token nötig). Zeigt zusätzlich die einzelnen Checks eines Geräts."]] },
       { name: "name", label: "Name", value: v.name, placeholder: "leer = Name aus dem Container", hint: "Wird beim ersten Kontakt aus dem Container übernommen, wenn leer." },
       { name: "group", label: "Ordner", value: v.group, list: "dl-groups", placeholder: "z. B. Kunden/Nord", hint: "„/“ trennt Ebenen." },
-      { name: "interval", label: "Intervall (Minuten)", type: "number", min: 1, max: 60, value: v.interval || "", placeholder: "Push 5, Abruf 1", hint: "Push: wie im Container eingestellt. Nach drei verpassten Intervallen (mind. 5 Min.) gilt die Instanz als nicht erreichbar." },
+      { name: "alias", label: "Kürzel für anonyme Dashboards", value: v.alias, placeholder: v.number ? `Kunde ${int(v.number)}` : "Kunde + laufende Nummer", hint: "Steht dort statt des Namens. Nichts eintragen, was den Kunden verrät." },
+      { name: "interval", label: "Intervall (Minuten)", type: "number", min: 1, max: 60, value: v.interval || "", placeholder: "Push 5, Abruf 1", hint: "Push: wie im Container eingestellt. Nach drei verpassten Intervallen (mind. 5 Min.) gilt der Kunde als nicht erreichbar." },
       { name: "url", label: "Adresse des Containers", value: v.url, mono: true, wide: true, placeholder: "https://monitor.kunde.example:8443", hint: "Basisadresse ohne /api." },
       { name: "api_token", label: "API-Token", type: "password", mono: true, wide: true, placeholder: v.has_api_token ? "unverändert" : "pk95_…", hint: "Im Container: Einstellungen → Schnittstellen → API-Token erstellen." },
       { name: "fingerprint", label: "Zertifikat-Fingerabdruck (SHA-256)", value: v.fingerprint, mono: true, wide: true, placeholder: "leer = Zertifikat muss gültig sein", hint: "Für das selbst signierte Zertifikat des Containers. „Verbindung testen“ zeigt ihn an." },
@@ -849,16 +860,16 @@ function instanceForm(inst, done) {
       { name: "notes", label: "Notizen", type: "textarea", value: v.notes, wide: true, rows: 2, placeholder: "Ansprechpartner, Standort, Besonderheiten …" },
       ...(isNew ? [] : [
         { name: "enabled", label: "Aktiv", type: "checkbox", value: v.enabled !== false, hint: "Deaktiviert: keine Abrufe, Push wird abgelehnt, nicht in Übersicht und Summen." },
-        { name: "no_alerts", label: "Keine Benachrichtigungen der Zentrale", type: "checkbox", value: v.no_alerts, hint: "Ausfall und weitergeleitete Alarme dieser Instanz werden nur angezeigt." }]),
+        { name: "no_alerts", label: "Keine Benachrichtigungen der Zentrale", type: "checkbox", value: v.no_alerts, hint: "Ausfall und weitergeleitete Alarme dieses Kunden werden nur angezeigt." }]),
     ],
     extra: `<datalist id="dl-groups">${groups.map((g) => `<option value="${esc(g)}">`).join("")}</datalist>`,
     submit: async (vals) => {
-      const body = { name: vals.name, group: vals.group, notes: vals.notes, mode: vals.mode, interval: vals.interval || 0, url: vals.url, api_token: vals.api_token,
+      const body = { name: vals.name, alias: vals.alias, group: vals.group, notes: vals.notes, mode: vals.mode, interval: vals.interval || 0, url: vals.url, api_token: vals.api_token,
         fingerprint: vals.fingerprint, insecure: vals.insecure };
       if (!isNew) { body.enabled = vals.enabled; body.no_alerts = vals.no_alerts; }
       const r = isNew ? await POST("/api/instances", body) : await PUT(`/api/instances/${enc(v.id)}`, body);
       state.ovAt = 0;
-      toast(isNew ? "Instanz angelegt." : "Gespeichert.");
+      toast(isNew ? "Kunde angelegt." : "Gespeichert.");
       if (done) done(r.instance);
       else if (isNew) go(instHref(r.instance.id));
       if (r.token) setTimeout(() => pushSetupDialog(r.instance, r.token, r.push_url), 0);
@@ -900,7 +911,7 @@ function pushSetupDialog(inst, token, url) {
       <div class="fl">URL der Zentrale</div>${codeBlock(url)}
       <div class="fl mt">Token</div>${codeBlock(token)}
       <div class="fl mt">Alle (Minuten)</div>${codeBlock(String(inst.interval || 5))}
-      ${callout("yellow", "Token jetzt kopieren", "Er wird nur dieses eine Mal angezeigt. Verloren? An der Instanz unter „Verbindung“ einen neuen erzeugen.")}
+      ${callout("yellow", "Token jetzt kopieren", "Er wird nur dieses eine Mal angezeigt. Verloren? Am Kunden unter „Verbindung“ einen neuen erzeugen.")}
       ${local ? callout("red", "Adresse prüfen", "Die URL zeigt auf diesen Rechner. Unter Einstellungen → Allgemein die Adresse eintragen, unter der die Container die Zentrale erreichen.") : ""}
     </div>
     <div class="dlg-foot"><button class="btn" type="button" data-close>Fertig</button></div>`);
@@ -909,8 +920,8 @@ function pushSetupDialog(inst, token, url) {
 }
 
 async function deleteInstance(r, done) {
-  if (!(await confirmDialog({ title: `„${r.name}“ löschen?`, text: "Verlauf und gespiegelte Alarme dieser Instanz werden entfernt. Der Container selbst bleibt unverändert – dort die Zentrale ausschalten, sonst wird der Push abgelehnt." }))) return;
-  await run(null, async () => { await DEL(`/api/instances/${enc(r.id)}`); state.ovAt = 0; toast("Instanz gelöscht."); if (done) done(); });
+  if (!(await confirmDialog({ title: `„${r.name}“ löschen?`, text: "Verlauf und gespiegelte Alarme dieses Kunden werden entfernt. Der Container selbst bleibt unverändert – dort die Zentrale ausschalten, sonst wird der Push abgelehnt." }))) return;
+  await run(null, async () => { await DEL(`/api/instances/${enc(r.id)}`); state.ovAt = 0; toast("Kunde gelöscht."); if (done) done(); });
 }
 
 function maintenanceDialog(r, done) {
@@ -929,8 +940,8 @@ function maintenanceDialog(r, done) {
 // alertsTable: alerts with instance, start and duration.
 function alertsTable(list, withInstance = true) {
   if (!list.length) return `<div style="padding:0 16px 16px" class="muted small">Keine Einträge.</div>`;
-  return `<div class="table-wrap"><table class="resp"><thead><tr><th>Stufe</th>${withInstance ? "<th>Instanz</th>" : ""}<th>Gerät · Check</th><th>Meldung</th><th>Beginn</th><th>Dauer</th></tr></thead><tbody>
-    ${list.map((a) => `<tr><td data-l="Stufe">${sevPill(a.severity)}</td>${withInstance ? `<td data-l="Instanz"><a href="${instHref(a.instance_id, "alerts")}" data-go>${esc(a.instance_name)}</a></td>` : ""}
+  return `<div class="table-wrap"><table class="resp"><thead><tr><th>Stufe</th>${withInstance ? "<th>Kunde</th>" : ""}<th>Gerät · Check</th><th>Meldung</th><th>Beginn</th><th>Dauer</th></tr></thead><tbody>
+    ${list.map((a) => `<tr><td data-l="Stufe">${sevPill(a.severity)}</td>${withInstance ? `<td data-l="Kunde"><a href="${instHref(a.instance_id, "alerts")}" data-go>${esc(a.instance_name)}</a></td>` : ""}
       <td data-l="Gerät · Check"><b>${esc(a.device_name)}</b>${a.check_name ? " · " + esc(a.check_name) : ""}</td>
       <td data-l="Meldung" class="small">${esc(a.message || "")}${a.acked_by ? ` <span class="tag">quittiert von ${esc(a.acked_by)}</span>` : ""}</td>
       <td data-l="Beginn" class="nowrap small" title="${esc(fmtTime(a.started, true))}">${esc(fmtTime(a.started))}</td>
@@ -949,7 +960,7 @@ async function loadChecks(td, instId, devId) {
 }
 
 // ---------- instance detail ----------
-const ITABS = [["overview", "Übersicht", "apps"], ["devices", "Geräte", "server"], ["alerts", "Alarme", "bell"], ["connection", "Verbindung", "link"]];
+const ITABS = [["overview", "Übersicht", "apps"], ["devices", "Geräte", "server"], ["alerts", "Alarme", "bell"], ["thresholds", "Schwellwerte", "pulse"], ["connection", "Verbindung", "link"]];
 
 PAGES["/instances/:id"] = async (el, token) => {
   const id = decodeURIComponent(location.pathname.split("/")[2]);
@@ -965,6 +976,7 @@ PAGES["/instances/:id"] = async (el, token) => {
     const actions = [
       monUrl(r.url) ? containerLink(r.url, "/", `${icon("external")} Monitoring öffnen`, "btn gray") : "",
       inst.mode === "pull" ? `<button class="btn gray" type="button" data-pull>${icon("refresh")} Jetzt abrufen</button>` : "",
+      `<button class="btn gray" type="button" data-board title="Dashboard für diesen Kunden, auch für den Fernseher">${icon("desktop")} Dashboard</button>`,
       `<button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>`,
       `<button class="btn" type="button" data-edit>${icon("pencil")} Bearbeiten</button>`,
     ].join("");
@@ -973,17 +985,21 @@ PAGES["/instances/:id"] = async (el, token) => {
     let notice = "";
     if (!inst.enabled) notice = callout("", "Deaktiviert", "Keine Abrufe, Push wird abgelehnt, nicht in Übersicht und Summen.");
     else {
-      if (r.state === "maintenance") notice += callout("", "Wartung", `Bis ${esc(fmtTime(r.maintenance_until, true))} keine Benachrichtigungen der Zentrale für diese Instanz.`);
-      if (r.raw === "offline") notice += callout("red", "Instanz nicht erreichbar", `${r.last_seen ? `Letzte Zusammenfassung ${esc(fmtAgo(r.last_seen))} (${esc(fmtTime(r.last_seen, true))}).` : "Noch nie Daten erhalten."} ${r.error ? esc(r.error) : inst.mode === "push" ? "Läuft der Container? Sind unter Einstellungen → Schnittstellen → Zentrale noch URL und Token eingetragen?" : ""}`);
+      if (r.state === "maintenance") notice += callout("", "Wartung", `Bis ${esc(fmtTime(r.maintenance_until, true))} keine Benachrichtigungen der Zentrale für diesen Kunden.`);
+      if (r.raw === "offline") notice += callout("red", "Kunde nicht erreichbar", `${r.last_seen ? `Letzte Zusammenfassung ${esc(fmtAgo(r.last_seen))} (${esc(fmtTime(r.last_seen, true))}).` : "Noch nie Daten erhalten."} ${r.error ? esc(r.error) : inst.mode === "push" ? "Läuft der Container? Sind unter Einstellungen → Schnittstellen → Zentrale noch URL und Token eingetragen?" : ""}`);
       else if (r.error) notice += callout("yellow", "Letzter Abruf fehlgeschlagen", esc(r.error));
       if (r.raw === "new" && inst.mode === "push") notice += callout("", "Wartet auf die erste Zusammenfassung", `Im Container unter <i>Einstellungen → Schnittstellen → Zentrale</i> die URL <code>${esc(data.push_url)}</code> und den Push-Token eintragen (beginnt mit <code>${esc(inst.token_prefix || "pk95z_")}</code>). Token verloren? Unter „Verbindung“ einen neuen erzeugen.`);
     }
     const n = (k) => (k === "alerts" && int(r.alerts) ? ` <span class="seg-n">${int(r.alerts)}</span>` : k === "devices" && int(r.devices) ? ` <span class="seg-n">${int(r.devices)}</span>` : "");
-    el.innerHTML = pageHead(`${esc(r.name)} ${iPill(r.state)}`, sub, actions, ["/instances", "Instanzen"]) + notice +
+    el.innerHTML = pageHead(`${esc(r.name)} ${iPill(r.state)}`, sub, actions, ["/instances", "Kunden"]) + notice +
       `<div class="tabs" role="tablist" aria-label="Bereiche">${ITABS.map(([k, l, ic]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${icon(ic)}${l}${n(k)}</button>`).join("")}</div>
       <div data-pane></div>`;
     qsa("[data-tab]", el).forEach((b) => b.onclick = () => setTab(b.dataset.tab));
     qs("[data-edit]", el).onclick = () => instanceForm(inst, () => load());
+    qs("[data-board]", el).onclick = (e) => run(e.currentTarget, async () => {
+      const mine = ((await GET("/api/dashboards")).dashboards || []).find((b) => b.scope === "instances" && b.instances.length === 1 && b.instances[0] === id);
+      if (mine) go("/dashboards/" + enc(mine.id)); else await newBoard({ name: r.name, scope: "instances", instances: [id] });
+    });
     qs("[data-maint]", el).onclick = () => maintenanceDialog(r, () => load());
     const pb = qs("[data-pull]", el);
     if (pb) pb.onclick = () => run(pb, async () => { try { await POST(`/api/instances/${enc(id)}/pull`); toast("Abgerufen."); } finally { await load(); } });
@@ -991,6 +1007,7 @@ PAGES["/instances/:id"] = async (el, token) => {
     if (tab === "overview") paneOverview(pane, r, sum);
     else if (tab === "devices") paneDevices(pane, r, sum);
     else if (tab === "alerts") paneAlerts(pane, r);
+    else if (tab === "thresholds") paneThresholds(pane, inst, () => token === pageToken && pane.isConnected, load).catch(toastErr);
     else paneConnection(pane, inst, r, st);
   };
 
@@ -1068,7 +1085,7 @@ PAGES["/instances/:id"] = async (el, token) => {
             <tr><td>Intervall</td><td>alle ${int(inst.interval)} Min.</td></tr>
             <tr><td>Letzter Versuch</td><td>${esc(fmtAgo(st.last_try))}${st.error ? ` – <span class="cs-crit">${esc(st.error)}</span>` : ""}</td></tr></table>`}
       </div>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Instanz</div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Kunde</div></div>
         <table class="kv">
           <tr><td>Name im Container</td><td>${esc(r.remote || "—")}</td></tr>
           <tr><td>PK95 Monitoring</td><td>${r.version ? "Version " + esc(r.version) : "—"}</td></tr>
@@ -1079,7 +1096,7 @@ PAGES["/instances/:id"] = async (el, token) => {
           <tr><td>Angelegt</td><td>${esc(fmtTime(inst.created, true))}</td></tr>
           ${inst.notes ? `<tr><td>Notizen</td><td style="white-space:pre-wrap">${esc(inst.notes)}</td></tr>` : ""}
         </table>
-        <div class="flex mt"><button class="btn red" type="button" data-del>${icon("trash")} Instanz löschen</button></div></div></div>`;
+        <div class="flex mt"><button class="btn red" type="button" data-del>${icon("trash")} Kunden löschen</button></div></div></div>`;
     bindCopy(pane);
     const rb = qs("[data-rotate]", pane);
     if (rb) rb.onclick = async () => {
@@ -1098,9 +1115,9 @@ PAGES["/instances/:id"] = async (el, token) => {
     draw();
     if (focused) { const q = qs("[data-dq]", el); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
   };
-  el.innerHTML = pageHead("Instanz", "Lade …", "", ["/instances", "Instanzen"]);
+  el.innerHTML = pageHead("Kunde", "Lade …", "", ["/instances", "Kunden"]);
   await load();
-  every(30000, token, () => (document.querySelector("dialog[open]") || open.size ? null : load()));
+  every(30000, token, () => (document.querySelector("dialog[open]") || open.size || tab === "thresholds" ? null : load()));
 };
 
 // ---------- devices of all instances ----------
@@ -1116,15 +1133,15 @@ PAGES["/devices"] = async (el, token) => {
       return (!f.state || (f.state === "bad" ? ["crit", "warn"].includes(s) : s === f.state)) && (!f.inst || d.instance_id === f.inst) && (!f.type || d.type === f.type)
         && (!q || [d.name, d.host, d.group, d.message, d.instance_name].some((x) => String(x || "").toLowerCase().includes(q)));
     }).sort((a, b) => RANK[devState(b)] - RANK[devState(a)] || a.instance_name.localeCompare(b.instance_name, "de") || byName(a, b));
-    qs("[data-isel]", el).innerHTML = `<option value="">Alle Instanzen</option>${insts.map(([id, n]) => `<option value="${esc(id)}" ${id === f.inst ? "selected" : ""}>${esc(n)}</option>`).join("")}`;
+    qs("[data-isel]", el).innerHTML = `<option value="">Alle Kunden</option>${insts.map(([id, n]) => `<option value="${esc(id)}" ${id === f.inst ? "selected" : ""}>${esc(n)}</option>`).join("")}`;
     const shown = list.slice(0, 500);
-    qs("[data-list]", el).innerHTML = !list.length ? empty("Keine Geräte", rows.length ? "Filter ändern oder zurücksetzen." : "Geräte erscheinen, sobald die Instanzen ihre erste Zusammenfassung schicken.", "", "server") :
+    qs("[data-list]", el).innerHTML = !list.length ? empty("Keine Geräte", rows.length ? "Filter ändern oder zurücksetzen." : "Geräte erscheinen, sobald die Container der Kunden ihre erste Zusammenfassung schicken.", "", "server") :
       `<div class="muted small" style="margin:0 12px 8px">${list.length} von ${rows.length} Geräten${list.length > 500 ? " – die ersten 500 angezeigt, Filter verfeinern" : ""}</div>
-      <div class="panel flush"><div class="table-wrap"><table class="resp dev-table"><thead><tr><th>Zustand</th><th>Gerät</th><th>Instanz</th><th>Typ</th><th>Checks</th><th>Letzter Kontakt</th></tr></thead><tbody>
+      <div class="panel flush"><div class="table-wrap"><table class="resp dev-table"><thead><tr><th>Zustand</th><th>Gerät</th><th>Kunde</th><th>Typ</th><th>Checks</th><th>Letzter Kontakt</th></tr></thead><tbody>
       ${shown.map((d) => `<tr>
         <td data-l="Zustand">${statePill(devState(d))}</td>
         <td data-l="Gerät">${containerLink(urls[d.instance_id], "/devices/" + enc(d.id), esc(d.name), "t-main")} <span class="muted small mono">${esc(d.host || "")}</span>${d.message ? `<div class="t-sub ${devState(d) === "crit" ? "cs-crit" : ""}">${esc(d.message)}</div>` : ""}</td>
-        <td data-l="Instanz"><a href="${instHref(d.instance_id, "devices")}" data-go>${esc(d.instance_name)}</a>${["offline", "maintenance"].includes(d.instance_state) ? " " + iPill(d.instance_state, false) : ""}</td>
+        <td data-l="Kunde"><a href="${instHref(d.instance_id, "devices")}" data-go>${esc(d.instance_name)}</a>${["offline", "maintenance"].includes(d.instance_state) ? " " + iPill(d.instance_state, false) : ""}</td>
         <td data-l="Typ" class="nowrap">${esc(TYPE_LABELS[d.type] || d.type)}</td>
         <td data-l="Checks" class="small">${checksSummary(d.checks)}</td>
         <td data-l="Letzter Kontakt" class="nowrap small" title="${esc(fmtTime(d.last_seen, true))}">${esc(fmtAgo(d.last_seen))}</td></tr>`).join("")}
@@ -1143,7 +1160,7 @@ PAGES["/devices"] = async (el, token) => {
   el.innerHTML = pageHead("Geräte", "Alle Geräte aller Kunden aus der letzten Zusammenfassung ihrer Container." + (state.pub ? "" : " Der Gerätename öffnet die Seite im Monitoring des Kunden.")) +
     `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-q placeholder="Gerät, Host, Meldung …" aria-label="Suchen" value="${esc(f.q)}">
       <select data-ssel aria-label="Zustand"><option value="">Alle Zustände</option><option value="bad" ${f.state === "bad" ? "selected" : ""}>Mit Problemen</option>${Object.entries(STATES).map(([k, [l]]) => `<option value="${k}" ${f.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <select data-isel aria-label="Instanz"></select>
+      <select data-isel aria-label="Kunde"></select>
       <select data-tsel aria-label="Typ"><option value="">Alle Typen</option>${Object.entries(TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${f.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div data-list>${loadingPanel()}</div>`;
   qs("[data-q]", el).oninput = (e) => { f.q = e.target.value; draw(); };
@@ -1169,7 +1186,7 @@ PAGES["/alerts"] = async (el, token) => {
       const list = (r.alerts || []).filter((a) => !inst || a.instance_id === inst);
       const off = (ov.instances || []).filter((x) => x.state === "offline" && (!inst || x.id === inst));
       const groups = groupBy(list, (a) => a.instance_id);
-      box.innerHTML = (off.length ? `<div class="panel flush"><div class="panel-head"><div class="panel-title">Nicht erreichbare Instanzen <span class="muted small">${off.length}</span></div></div><div class="rows">
+      box.innerHTML = (off.length ? `<div class="panel flush"><div class="panel-head"><div class="panel-title">Nicht erreichbare Kunden <span class="muted small">${off.length}</span></div></div><div class="rows">
           ${off.map((x) => `<div class="row al-row"><span class="al-sev">${iPill("offline", false)}</span><div class="grow"><div class="title"><a href="${instHref(x.id)}" data-go><b>${esc(x.name)}</b></a></div><div class="body">${esc(x.error || "Keine Zusammenfassung mehr")}</div><div class="t-sub">letzte Daten ${esc(fmtAgo(x.last_seen))}</div></div></div>`).join("")}</div></div>` : "") +
         (list.length ? groups.map(([id, items]) => `<div class="panel flush"><div class="panel-head"><div class="panel-title"><a href="${instHref(id, "alerts")}" data-go>${esc(items[0].instance_name)}</a> <span class="muted small">${items.length}</span></div></div>
           <div class="rows">${items.sort((a, b) => (b.severity === "crit") - (a.severity === "crit") || b.started - a.started).map((a) => alertRow(a, false)).join("")}</div></div>`).join("")
@@ -1184,7 +1201,7 @@ PAGES["/alerts"] = async (el, token) => {
     const m = qs("[data-more]", box);
     if (m) m.onclick = () => run(m, () => draw(true));
   };
-  el.innerHTML = pageHead("Alarme", "Die Alarme aller Instanzen, wie ihre Container sie melden. Quittiert wird im Monitoring des jeweiligen Kunden." + (inst ? ` <a href="/alerts" data-go>Filter aufheben</a>` : "")) +
+  el.innerHTML = pageHead("Alarme", "Die Alarme aller Kunden, wie ihre Container sie melden. Quittiert wird im Monitoring des jeweiligen Kunden." + (inst ? ` <a href="/alerts" data-go>Filter aufheben</a>` : "")) +
     `<div class="tabs" role="tablist"><button type="button" role="tab" data-atab="open">${icon("bell")}Aktiv</button><button type="button" role="tab" data-atab="all">${icon("clock")}Verlauf</button></div><div data-list>${loadingPanel()}</div>`;
   qsa("[data-atab]", el).forEach((b) => b.onclick = () => { tab = b.dataset.atab; const q = new URLSearchParams(location.search); q.set("tab", tab); history.replaceState({}, "", "/alerts?" + q); qs("[data-list]", el).innerHTML = loadingPanel(); draw(false); });
   await draw(false);
@@ -1204,7 +1221,7 @@ PAGES["/events"] = async (el, token) => {
     const m = qs("[data-more]", el);
     if (m) m.onclick = () => run(m, () => load(true));
   };
-  el.innerHTML = pageHead("Ereignisse", "Was die Zentrale beobachtet hat: Instanzen nicht erreichbar und wieder da, Zustandswechsel, neue und beendete Alarme der Kunden, Änderungen." + (inst ? ` <a href="/events" data-go>Filter aufheben</a>` : ""),
+  el.innerHTML = pageHead("Ereignisse", "Was die Zentrale beobachtet hat: Kunden nicht erreichbar und wieder da, Zustandswechsel, neue und beendete Alarme der Kunden, Änderungen." + (inst ? ` <a href="/events" data-go>Filter aufheben</a>` : ""),
     `<select data-sev aria-label="Schweregrad" style="width:auto"><option value="">Alle Stufen</option><option value="warning">ab Warnung</option><option value="critical">nur Kritisch</option></select>`) + `<div data-list>${loadingPanel()}</div>`;
   qs("[data-sev]", el).onchange = (e) => { sev = e.target.value; load(false); };
   await load(false);
@@ -1230,7 +1247,7 @@ PAGES["/settings"] = async (el, token) => {
   if (token !== pageToken) return;
   const g = set.general || {}, n = set.notify || {}, al = set.alerts || {}, envv = set.env || {};
   const has = (k) => !!n["has_" + k];
-  el.innerHTML = pageHead("Einstellungen", "Für die Zentrale. Instanzen stellst du an der jeweiligen Instanz ein.") +
+  el.innerHTML = pageHead("Einstellungen", "Für die Zentrale. Einen Kunden stellst du auf seiner Seite ein.") +
     `<div class="tabs set-tabs" role="tablist" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<button type="button" role="tab" data-stab="${k}" aria-selected="false" tabindex="-1">${icon(ic)}${l}</button>`).join("")}</div>
     <div class="set-pane" data-spane="general" hidden><div class="grid set-grid">
       <div class="panel"><div class="panel-head"><div class="panel-title">Allgemein</div></div>
@@ -1246,7 +1263,7 @@ PAGES["/settings"] = async (el, token) => {
           <tr><td>Push-URL für die Container</td><td class="mono small" style="overflow-wrap:anywhere">${esc(sys.push_url)}</td></tr>
           ${sys.fingerprint ? `<tr><td>Zertifikat</td><td>${sys.trusted ? pill("vertrauenswürdig", "green") : pill("selbst signiert", "amber")}<div class="mono small" style="overflow-wrap:anywhere;margin-top:4px">${esc(sys.fingerprint)}</div></td></tr>` : ""}
           <tr><td>Läuft seit</td><td>${sys.started ? `${esc(fmtTime(sys.started, true))} <span class="muted">(${esc(fmtUptime(nowSec() - sys.started))})</span>` : "—"}</td></tr>
-          <tr><td>Instanzen</td><td>${esc(fmtNum(sys.instances, 0))}</td></tr>
+          <tr><td>Kunden</td><td>${esc(fmtNum(sys.instances, 0))}</td></tr>
           <tr><td>Geräte</td><td>${esc(fmtNum(sys.devices, 0))}</td></tr>
           <tr><td>Datenbank</td><td>${esc(fmtBytes(sys.db_size))}</td></tr>
           <tr><td>Datenverzeichnis</td><td class="mono">${esc(sys.data_dir || "—")}</td></tr>
@@ -1257,7 +1274,7 @@ PAGES["/settings"] = async (el, token) => {
       <div class="panel"><div class="panel-head"><div class="panel-title">Was die Zentrale meldet</div></div>
         <p class="panel-intro">Die Container benachrichtigen ihre eigenen Empfänger. Die Zentrale meldet, was nur sie sieht – einen Container, der schweigt – und leitet auf Wunsch die Alarme aller Kunden an eine Stelle weiter.</p>
         <form class="form" data-alerts novalidate><div class="form-error" hidden></div><div class="form-grid">
-          ${field({ name: "offline", label: "Instanz nicht erreichbar und wieder da", type: "checkbox", value: al.offline, wide: true, hint: "Kritisch, wenn drei Intervalle (mind. 5 Min.) keine Zusammenfassung kommt oder der Abruf fehlschlägt." })}
+          ${field({ name: "offline", label: "Kunde nicht erreichbar und wieder da", type: "checkbox", value: al.offline, wide: true, hint: "Kritisch, wenn drei Intervalle (mind. 5 Min.) keine Zusammenfassung kommt oder der Abruf fehlschlägt." })}
           ${field({ name: "forward", label: "Alarme der Kunden weiterleiten", type: "select", value: al.forward || "", wide: true, options: [["", "Nein – nur anzeigen"], ["crit", "Nur kritische"], ["all", "Alle (Warnungen und kritische)"]], hint: "Neue Alarme und „Wieder OK“, wie sie in den Zusammenfassungen ankommen (also mit bis zu einem Intervall Verzögerung)." })}
         </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">Benachrichtigungen</div></div>
@@ -1351,4 +1368,4 @@ PAGES["/settings"] = async (el, token) => {
   formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
 };
 
-render();
+document.addEventListener("DOMContentLoaded", render); // when boards.js has added its pages

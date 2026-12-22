@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +37,8 @@ func ValidateSummary(s *model.Summary) error {
 	if s.URL != "" && !validHTTPURL(s.URL) {
 		s.URL = ""
 	}
+	// Nobody was told about these yet, and nobody will be if they end soon.
+	s.Alerts = slices.DeleteFunc(slices.Clone(s.Alerts), func(a model.Alert) bool { return a.Held })
 	return nil
 }
 
@@ -334,7 +337,7 @@ func (c *Core) RemoteDevice(ctx context.Context, instanceID, deviceID string) (j
 		return nil, err
 	}
 	if in.Mode != model.ModePull {
-		return nil, errors.New("Details zu Checks gibt es nur bei Instanzen, die die Zentrale abruft. Bei Push: im Monitoring des Kunden öffnen.")
+		return nil, errors.New("Details zu Checks gibt es nur bei Kunden, die die Zentrale abruft. Bei Push: im Monitoring des Kunden öffnen.")
 	}
 	var raw json.RawMessage
 	if err := c.get(ctx, in, "/api/v1/devices/"+url.PathEscape(deviceID), &raw, nil); err != nil {
@@ -350,7 +353,7 @@ func (c *Core) PullNow(ctx context.Context, id string) error {
 		return err
 	}
 	if in.Mode != model.ModePull {
-		return errors.New("Push-Instanzen melden sich selbst.")
+		return errors.New("Bei Push meldet sich der Container selbst.")
 	}
 	c.mu.Lock()
 	if c.pulling[id] {
@@ -395,13 +398,19 @@ type Row struct {
 	Acked            int            `json:"acked"`  // active acknowledged alerts
 	Problems         []string       `json:"problems"`
 	StaleAfter       int64          `json:"stale_after"`
+	Number           int            `json:"number"`
+	Alias            string         `json:"alias"`
+	Thresholds       PolicyStatus   `json:"thresholds"`
+	// Of the last 30 days, only with Core.AddStats.
+	Avail30  *float64 `json:"avail_30d,omitempty"`
+	Alerts30 *int     `json:"alerts_30d,omitempty"`
 }
 
 func (c *Core) rowLocked(id string, now int64) Row {
 	in, st := c.inst[id], c.st[id]
 	r := Row{ID: id, Name: displayName(in, st), Group: in.Group, Mode: in.Mode, Interval: in.Interval, Enabled: in.Enabled,
 		NoAlerts: in.NoAlerts, MaintenanceUntil: in.MaintenanceUntil, State: EffectiveState(in, st, now), Raw: st.State,
-		Since: st.Since, LastSeen: st.LastSeen, Error: st.Error, Counts: map[string]int{}, Problems: []string{}, StaleAfter: staleAfter(in)}
+		Since: st.Since, LastSeen: st.LastSeen, Error: st.Error, Counts: map[string]int{}, Problems: []string{}, StaleAfter: staleAfter(in), Number: in.Number, Alias: in.Alias, Thresholds: c.policyStatus(in, st)}
 	if in.Mode == model.ModePull {
 		r.URL = in.URL
 	}
