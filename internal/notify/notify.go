@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/smtp"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -261,6 +262,30 @@ func mimeHeader(s string) string {
 	return s
 }
 
+// hookRedirect follows a redirect only when the message arrives there and the token stays with its
+// server: 307 and 308 keep the POST (many proxies send them from http to https), after 301 to 303
+// the client would send a GET without the message and take the 200 for it as delivered.
+func hookRedirect(req *http.Request, via []*http.Request) error {
+	from, to := via[len(via)-1].URL, req.URL
+	code := req.Response.StatusCode
+	keeps := code == http.StatusTemporaryRedirect || code == http.StatusPermanentRedirect
+	same := to.Scheme == from.Scheme && strings.EqualFold(to.Host, from.Host)
+	upgrade := from.Scheme == "http" && to.Scheme == "https" && strings.EqualFold(to.Hostname(), from.Hostname())
+	if keeps && (same || upgrade) && len(via) <= 3 {
+		return nil
+	}
+	return http.ErrUseLastResponse
+}
+
+// withoutURL drops the address from an error of net/http: it may contain a token.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
 func sendHook(ctx context.Context, s Settings, m Message) error {
 	if s.HookURL == "" {
 		return errors.New("keine URL")
@@ -284,17 +309,14 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 		}
 	case "gotify":
 		body, _ := json.Marshal(map[string]any{"title": "PK95 Monitoring: " + m.Title, "message": hookText(m), "priority": map[string]int{"info": 2, "warning": 5, "critical": 8}[m.Severity]})
-		u := s.HookURL
-		if s.HookToken != "" {
-			sep := "?"
-			if strings.Contains(u, "?") {
-				sep = "&"
-			}
-			u += sep + "token=" + s.HookToken
-		}
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+		// The application token goes in Gotify's header, not into the URL (proxy and
+		// server logs record URLs).
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, s.HookURL, bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
+			if s.HookToken != "" {
+				req.Header.Set("X-Gotify-Key", s.HookToken)
+			}
 		}
 	default:
 		body, _ := json.Marshal(map[string]any{"source": "pk95monitoring", "severity": m.Severity, "status": m.Details.StatusOf(m.Severity),
@@ -308,13 +330,18 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 		}
 	}
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	hc := &http.Client{Timeout: 20 * time.Second, CheckRedirect: hookRedirect}
+	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s nicht erreichbar: %w", req.URL.Host, withoutURL(err))
 	}
 	defer resp.Body.Close()
+	if to, err := resp.Location(); err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// only scheme and host: the path may be a secret
+		return fmt.Errorf("die Adresse leitet weiter auf %s://%s (HTTP %d) – bitte die endgültige Adresse eintragen", to.Scheme, to.Host, resp.StatusCode)
+	}
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
 		return fmt.Errorf("HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(b)))
