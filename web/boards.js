@@ -79,10 +79,10 @@ let boardLive = { at: 0, err: false };
 // tvPage is the page of long lists on a TV, which has nobody to scroll; null in the browser.
 let tvPage = null;
 const CLOCK_F = { t: new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" }), s: new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" }), d: new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" }), k: new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" }) };
-const S_CLS = { offline: "off", crit: "crit", warn: "warn", ok: "ok", maintenance: "maint" };
+const S_CLS = { __proto__: null, offline: "off", crit: "crit", warn: "warn", ok: "ok", maintenance: "maint" };
 const sCls = (s) => S_CLS[s] || "none";
-const S_LABEL = { offline: "Nicht erreichbar", crit: "Kritisch", warn: "Warnung", ok: "In Ordnung", maintenance: "Wartung", unknown: "Unbekannt", new: "Wartet auf Daten", disabled: "Deaktiviert", acked: "Quittiert" };
-const S_ICON = { offline: "signal", crit: "x", warn: "warn", ok: "check", maintenance: "wrench" }; // the state must not depend on the colour alone
+const S_LABEL = { __proto__: null, offline: "Nicht erreichbar", crit: "Kritisch", warn: "Warnung", ok: "In Ordnung", maintenance: "Wartung", unknown: "Unbekannt", new: "Wartet auf Daten", disabled: "Deaktiviert", acked: "Quittiert" };
+const S_ICON = { __proto__: null, offline: "signal", crit: "x", warn: "warn", ok: "check", maintenance: "wrench" }; // the state must not depend on the colour alone
 const S_ORDER = ["offline", "crit", "warn", "acked", "unknown", "new", "maintenance", "ok"];
 // itemTag wraps an entry in a link to its customer where there is one to follow.
 const itemTag = (it, cls, html, tab = "", attrs = "") => (it.id && tvPage === null ? `<a class="${cls}" href="${instHref(it.id, tab)}" data-go ${attrs}>${html}</a>` : `<div class="${cls}" ${attrs}>${html}</div>`);
@@ -739,6 +739,7 @@ PAGES["/dashboards"] = async (el, token) => {
 // ---------- central thresholds ----------
 // Labels and units of the metrics of PK95 Monitoring (METRIC_LABELS in its web/app.js).
 const METRIC_LABELS = {
+  __proto__: null, // looked up by names from the containers: "constructor" is none of ours
   "cpu.usage": ["CPU-Auslastung", "%"],
   "cpu.load1": ["Systemlast (1 Min.)", ""],
   "mem.usage": ["Arbeitsspeicher", "%"],

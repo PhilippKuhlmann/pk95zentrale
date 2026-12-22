@@ -205,7 +205,8 @@ lesen mit ihrem geheimen Link nur `/api/screen` und `/api/screen/boards/{id}`.
 Push-Endpunkt für die Container: `POST /api/v1/push` mit `Authorization: Bearer pk95z_…` und der Zusammenfassung
 von PK95 Monitoring (`model.Summary`, bis 16 MB). Antworten: `200 {"ok":true,"thresholds":{"rev":…,"list":[…]}}`
 (die zentralen Schwellwerte für diesen Kunden), `401` (Token unbekannt), `403`
-(Kunde deaktiviert), `422` (keine Zusammenfassung), `429` (10 Fehlversuche in 15 Minuten von einer Adresse).
+(Kunde deaktiviert), `422` (keine Zusammenfassung), `413` (zu groß), `429` (10 Fehlversuche in
+15 Minuten von einer Adresse, oder vom selben Kunden wird gerade eine andere Zusammenfassung verarbeitet).
 
 ## Zustände eines Kunden
 

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -55,6 +56,28 @@ func TestPushDetails(t *testing.T) {
 	// a small body that unpacks to more than the limit
 	if w := push(append(append([]byte(`{"instance":"`), bytes.Repeat([]byte("a"), core.MaxSummary)...), `"}`...), "gzip"); w.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("bomb: %d %s", w.Code, w.Body)
+	}
+	// one with millions of empty entries, which take a hundred times as much memory
+	if w := push([]byte(`{"instance":"K","state":"ok","details":[{}`+strings.Repeat(",{}", 5_000_000)+`]}`), "gzip"); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("empty entries: %d %s", w.Code, w.Body)
+	}
+	// a second one of the same customer while one is being taken in
+	done, ok := e.s.pushing.enter(t.Context(), in.ID, 0)
+	if !ok {
+		t.Fatal("still busy")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	r := httptest.NewRequest("POST", "/api/v1/push", bytes.NewReader(body)).WithContext(ctx)
+	r.Header.Set("Authorization", "Bearer "+token)
+	second := httptest.NewRecorder()
+	e.s.ServeHTTP(second, r)
+	if second.Code != http.StatusTooManyRequests || second.Header().Get("Retry-After") == "" {
+		t.Errorf("second push: %d %v", second.Code, second.Header())
+	}
+	done()
+	if w := push(body, ""); w.Code != 200 {
+		t.Errorf("after it: %d %s", w.Code, w.Body)
 	}
 
 	var v core.DeviceView

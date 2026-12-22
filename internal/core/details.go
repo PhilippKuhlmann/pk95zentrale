@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 
 	"pk95zentrale/internal/metrics"
@@ -21,6 +23,8 @@ func (c *Core) WantsDetails() bool { return c.Opt.Metrics != nil }
 // Bounds of one text and of the entries of one device in the details of a summary.
 const (
 	maxDetailText   = 2000
+	maxDetailID     = 200  // IDs of devices
+	maxDetailDevs   = 5000 // a container sends 15 MiB at most, so more would be next to empty
 	maxDetailChecks = 20000
 	maxDetailEvents = 20
 )
@@ -39,8 +43,12 @@ func (c *Core) takeDetails(id string, devs []model.DeviceDetail, now int64) {
 	}
 	list := make([]model.DeviceDetail, 0, len(devs))
 	for _, d := range devs {
-		if d.ID == "" {
+		if d.ID == "" || len(d.ID) > maxDetailID || len(d.Parent) > maxDetailID {
 			continue
+		}
+		if len(list) == maxDetailDevs {
+			log.Printf("details of %s: %d devices, only the first %d are kept", id, len(devs), maxDetailDevs)
+			break
 		}
 		d.Checks = d.Checks[:min(len(d.Checks), maxDetailChecks)]
 		d.Notes, d.Error = cut(d.Notes), cut(d.Error)
@@ -54,6 +62,7 @@ func (c *Core) takeDetails(id string, devs []model.DeviceDetail, now int64) {
 		}
 		list = append(list, d)
 	}
+	c.setReportedLimits(id, limitsOfLoad(list))
 	if err := c.Opt.Metrics.Write(id, now, list); err != nil {
 		log.Printf("details of %s: %v", id, err)
 	}
@@ -233,6 +242,9 @@ func (c *Core) pruneMetrics() {
 		keep = append(keep, id)
 	}
 	c.mu.Unlock()
+	c.limMu.Lock()
+	maps.DeleteFunc(c.limits, func(id string, _ deviceLimits) bool { return !slices.Contains(keep, id) })
+	c.limMu.Unlock()
 	if err := c.Opt.Metrics.Prune(c.Now().Unix(), keep); err != nil {
 		log.Printf("prune metrics: %v", err)
 	}

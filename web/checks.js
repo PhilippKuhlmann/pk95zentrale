@@ -12,8 +12,8 @@ const deviceLink = (inst, dev, html, cls = "") => `<a class="${cls}" href="${esc
 const alertCheck = (a) => (a.device_id && a.check_key ? `<a href="${esc(`${deviceHref(a.instance_id, a.device_id)}/checks/${enc(a.check_key).replace(/%3A/gi, ":")}`)}" data-go>${esc(a.check_name)}</a>` : esc(a.check_name));
 const devAPI = (dev) => `/api/instances/${enc(view.inst)}/devices/${enc(dev)}`;
 
-const SDOT = { ok: "ok", info: "blue", warn: "warning", crit: "error", unknown: "", maintenance: "blue", disabled: "" };
-const SRC_LABELS = { agent: "Agent", snmp: "SNMP", net: "Netzwerk-Checks", nut: "NUT", redfish: "Redfish" };
+const SDOT = { __proto__: null, ok: "ok", info: "blue", warn: "warning", crit: "error", unknown: "", maintenance: "blue", disabled: "" };
+const SRC_LABELS = { __proto__: null, agent: "Agent", snmp: "SNMP", net: "Netzwerk-Checks", nut: "NUT", redfish: "Redfish" };
 const mUnit = (m) => m.u || metricUnitOf(m.n);
 function mval(c, name, inst) {
   const m = (c.metrics || []).find((x) => x.n === name && (inst === undefined || (x.i || "") === inst));
@@ -68,7 +68,7 @@ const reasonText = (c) => c.reason || c.msg || "";
 const isQuiet = (c) => c.mode === "quiet" || c.mode === "new";
 const isNew = (c) => c.mode === "new";
 const quietWord = (c) => (isNew(c) ? "Neu" : "Nur Anzeige");
-const MUTED_TITLE = { warn: "Wäre Warnung", crit: "Wäre kritisch" };
+const MUTED_TITLE = { __proto__: null, warn: "Wäre Warnung", crit: "Wäre kritisch" };
 // ckPill: state pill of a check; quiet checks show "Nur Anzeige" instead.
 const ckPill = (c, dot = true) => (isNew(c) ? `<span class="pill blue" title="Neu gefunden – noch nicht übernommen, löst keinen Alarm aus">Neu</span>`
   : isQuiet(c) ? `<span class="pill" title="Nur Anzeige – dieser Check löst keinen Alarm aus">Nur Anzeige</span>`
@@ -365,7 +365,7 @@ function cardsGrid(list, devId, opts = {}, keep = "") {
 
 // ---------- switch ports (snmp:if:*) ----------
 const portFilters = new Map(); // device id → all | up | down (kept across the 30-s refresh)
-const PORT_ST = { up: ["Verbunden", "green"], down: ["Kein Link", ""], admin: ["Deaktiviert", ""], unknown: ["Unbekannt", ""] };
+const PORT_ST = { __proto__: null, up: ["Verbunden", "green"], down: ["Kein Link", ""], admin: ["Deaktiviert", ""], unknown: ["Unbekannt", ""] };
 function portState(c) {
   const m = String(c.msg || ""), s = String((c.facts || {}).Status || "");
   if (/^Verbunden/.test(m)) return "up";
@@ -479,7 +479,7 @@ const KIND_VIEWS = {
 };
 // nutStatusText turns NUT ups.status flags ("OL CHRG") into German words; unknown flags stay as they are.
 // Text that is already German (the server's test answer, e.g. "Netzbetrieb, Akku lädt") is returned unchanged.
-const NUT_FLAGS = { OL: "Netzbetrieb", OB: "Läuft auf Batterie", LB: "Akku schwach", HB: "Akku voll", RB: "Akku tauschen", CHRG: "Akku lädt", DISCHRG: "Akku entlädt",
+const NUT_FLAGS = { __proto__: null, OL: "Netzbetrieb", OB: "Läuft auf Batterie", LB: "Akku schwach", HB: "Akku voll", RB: "Akku tauschen", CHRG: "Akku lädt", DISCHRG: "Akku entlädt",
   BYPASS: "Bypass", CAL: "Kalibrierung", OFF: "Ausgeschaltet", OVER: "Überlast", TRIM: "Spannung wird gesenkt", BOOST: "Spannung wird angehoben", FSD: "Wird heruntergefahren", ALARM: "Alarm" };
 function nutStatusText(status) {
   if (/[a-zäöü,]/.test(String(status || ""))) return String(status);
@@ -783,6 +783,7 @@ function deviceAlertsTable(list, opts) {
 // EXPLAIN: per metric what it measures, why a bad value matters and what to do. Texts for the
 // end user (German); `code` marks commands to run on the host.
 const EXPLAIN = {
+  __proto__: null,
   "disk.media_errors": { what: "Wie oft die NVMe-SSD Daten nicht mehr fehlerfrei lesen konnte – auch nicht mit ihrer eingebauten Fehlerkorrektur (ECC). Der Zähler steigt nur und wird nie zurückgesetzt.",
     why: "Die betroffenen Daten können beschädigt sein. Ein einzelner Fehler kann ein Ausreißer sein (z. B. nach einem Stromausfall). Steigt der Zähler weiter, verschleißt der Flash-Speicher oder der Controller hat ein Problem – die SSD kann bald ausfallen.",
     todo: ["Prüfen, ob die Sicherungen aktuell sind und sich zurückspielen lassen.", "Auf dem Server `smartctl -a /dev/<platte>` ausführen und das Fehlerprotokoll („Error Information Log“) ansehen.", "Bei ZFS einen Scrub starten (`zpool scrub <pool>`) – er findet beschädigte Blöcke und repariert sie aus der Spiegelung.", "Steigt der Wert weiter: SSD tauschen. Bleibt er stehen, den Alarm quittieren: Er meldet sich wieder, sobald der Zähler steigt."] },

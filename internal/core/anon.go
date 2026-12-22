@@ -68,17 +68,33 @@ func anonDevices(devs []model.DeviceSummary) map[string]string {
 	return out
 }
 
-// anonEvent keeps of an event only what happened; ok is false for texts it does not know.
+// reachTitles are the events about the connection to a customer; "Instanz" is from older versions.
+var reachTitles = map[string]string{
+	"Kunde nicht erreichbar": "Kunde nicht erreichbar", "Instanz nicht erreichbar": "Kunde nicht erreichbar",
+	titleBack: titleBack, "Instanz wieder erreichbar": titleBack,
+}
+
+const titleBack = "Kunde wieder erreichbar"
+
+// anonEvent keeps of an event only what happened; ok is false for texts it does not know. Titles
+// of alerts hold names of devices and checks, whatever else they look like: "Warnung: srv ·
+// Netzlaufwerk nicht erreichbar". So nothing of a title is passed on unless all of it is known.
 func anonEvent(e store.Event) (string, bool) {
 	switch {
-	case strings.HasSuffix(e.Title, " nicht erreichbar") || strings.HasSuffix(e.Title, " wieder erreichbar") || strings.HasPrefix(e.Title, "Zustand: "):
-		return strings.Replace(e.Title, "Instanz ", "Kunde ", 1), true
 	case strings.HasPrefix(e.Title, "Kritisch: "):
 		return "Kritischer Alarm", true
 	case strings.HasPrefix(e.Title, "Warnung: "):
 		return "Warnung", true
 	case strings.HasPrefix(e.Title, "Wieder OK: "):
 		return "Alarm beendet", true
+	}
+	if s, ok := reachTitles[e.Title]; ok {
+		return s, true
+	}
+	for _, w := range stateWords {
+		if e.Title == "Zustand: "+w {
+			return e.Title, true
+		}
 	}
 	return "", false
 }
@@ -127,4 +143,10 @@ func scrubber(list []customer) func(string) string {
 			return "Kunde"
 		})
 	}
+}
+
+// PublicName is a name given by a user as it may leave the server for an anonymous screen.
+func (c *Core) PublicName(s string) string {
+	_, all := c.customers(Board{})
+	return scrubber(all)(s)
 }

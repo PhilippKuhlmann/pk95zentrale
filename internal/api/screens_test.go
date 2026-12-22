@@ -52,7 +52,7 @@ func TestScreenFlow(t *testing.T) {
 		Path    string         `json:"path"`
 	}
 	var r reply
-	w = e.do(t, "POST", "/api/screens", map[string]any{"name": "Flur", "boards": []string{shown.ID}, "seconds": 30, "theme": "dark", "anonymous": true}, nil)
+	w = e.do(t, "POST", "/api/screens", map[string]any{"name": "Flur Geheim GmbH", "boards": []string{shown.ID}, "seconds": 30, "theme": "dark", "anonymous": true}, nil)
 	decodeInto(t, w.Body.Bytes(), &r)
 	secret, found := strings.CutPrefix(r.Path, "/screen#")
 	if w.Code != 200 || !found || len(secret) != 24 {
@@ -69,7 +69,7 @@ func TestScreenFlow(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	code, body := tv("/api/screen", secret)
-	if code != 200 || !strings.Contains(body, `"crit":1`) || !strings.Contains(body, "Kunde 1 heute") {
+	if code != 200 || !strings.Contains(body, `"crit":1`) || !strings.Contains(body, "Kunde 1 heute") || !strings.Contains(body, "Flur Kunde 1") || strings.Contains(body, "Geheim") {
 		t.Fatalf("config: %d %s", code, body)
 	}
 	code, data := tv("/api/screen/boards/"+shown.ID, secret)

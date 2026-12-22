@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 
@@ -39,6 +40,14 @@ const (
 	// may be ahead.
 	maxSeries = 50000
 	maxFuture = hour
+
+	// Characters of the names of a series, with some room above what a container allows itself
+	// (pk95monitoring/internal/model/limits.go: 200, 64 and 16). Longer ones are not stored.
+	maxKeyLen  = 250
+	maxNameLen = 100
+	maxUnitLen = 32
+	// maxValue is beyond everything that is measured, but leaves room to add up a year of it.
+	maxValue = 1e30
 )
 
 const schema = `
@@ -176,6 +185,14 @@ func anys[T any](list []T) []any {
 // Write stores what a customer sent at now: the checks replace the ones before, values that are
 // newer than the last one of their series are added to the history.
 func (m *DB) Write(instance string, now int64, devs []model.DeviceDetail) error {
+	data := make([]string, len(devs))
+	for i, d := range devs { // before the lock, the others wait
+		b, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		data[i] = string(b)
+	}
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
 	tx, err := m.db.Begin()
@@ -187,12 +204,8 @@ func (m *DB) Write(instance string, now int64, devs []model.DeviceDetail) error 
 	if _, err := tx.Exec("DELETE FROM devices WHERE instance = ?", instance); err != nil {
 		return err
 	}
-	for _, d := range devs {
-		b, err := json.Marshal(d)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec("INSERT OR REPLACE INTO devices (instance, id, parent, ts, data) VALUES (?, ?, ?, ?, ?)", instance, d.ID, d.Parent, now, string(b)); err != nil {
+	for i, d := range devs {
+		if _, err := tx.Exec("INSERT OR REPLACE INTO devices (instance, id, parent, ts, data) VALUES (?, ?, ?, ?, ?)", instance, d.ID, d.Parent, now, data[i]); err != nil {
 			return err
 		}
 	}
@@ -201,6 +214,7 @@ func (m *DB) Write(instance string, now int64, devs []model.DeviceDetail) error 
 	if err != nil {
 		return err
 	}
+	w.seen = map[*Series]bool{}
 	for _, d := range devs {
 		for _, c := range d.Checks {
 			for _, v := range c.Values {
@@ -224,7 +238,8 @@ type writer struct {
 	known                        map[key]*Series
 	create, update, sample, roll *sql.Stmt
 	dropped                      int
-	back                         bool // values may be older than the last one (Backfill)
+	back                         bool             // values may be older than the last one (Backfill)
+	seen                         map[*Series]bool // series that got their value of this push
 }
 
 func newWriter(tx *sql.Tx, instance string) (*writer, error) {
@@ -252,14 +267,19 @@ func newWriter(tx *sql.Tx, instance string) (*writer, error) {
 	return w, nil
 }
 
+func tooLong(s string, n int) bool { return len(s) > n && utf8.RuneCountInString(s) > n }
+
 // add stores one value; raw also as a sample, else only in the values per hour and day.
 func (w *writer) add(device, checkKey string, v model.Value, raw bool) error {
-	if math.IsNaN(v.Value) || math.IsInf(v.Value, 0) || v.Name == "" {
+	if math.IsNaN(v.Value) || math.Abs(v.Value) > maxValue || v.Name == "" {
 		return nil
 	}
 	part := v.Instance
 	if v.Series != "" {
 		part = v.Series
+	}
+	if tooLong(v.Name, maxNameLen) || tooLong(part, maxKeyLen) || tooLong(checkKey, maxKeyLen) || tooLong(v.Unit, maxUnitLen) {
+		return nil
 	}
 	k := key{device, v.Name, part}
 	s := w.known[k]
@@ -277,6 +297,12 @@ func (w *writer) add(device, checkKey string, v model.Value, raw bool) error {
 			return err
 		}
 		w.known[k] = s
+	}
+	if w.seen != nil {
+		if w.seen[s] {
+			return nil
+		}
+		w.seen[s] = true
 	}
 	if v.Time > s.LastTS {
 		s.LastTS = v.Time
@@ -349,7 +375,17 @@ func (m *DB) Backfill(ctx context.Context, instance string, now int64, days int,
 // Device returns the latest checks of a device and of the agents attached to it, and when they
 // arrived (0 = never).
 func (m *DB) Device(instance, device string) ([]model.DeviceDetail, int64, error) {
-	rows, err := m.db.Query("SELECT ts, data FROM devices WHERE instance = ?1 AND (id = ?2 OR parent = ?2) ORDER BY id <> ?2, id", instance, device)
+	return m.details("instance = ?1 AND (id = ?2 OR parent = ?2) ORDER BY id <> ?2, id", instance, device)
+}
+
+// Devices returns the latest checks of all devices of a customer.
+func (m *DB) Devices(instance string) ([]model.DeviceDetail, error) {
+	list, _, err := m.details("instance = ?1 ORDER BY id", instance)
+	return list, err
+}
+
+func (m *DB) details(where string, args ...any) ([]model.DeviceDetail, int64, error) {
+	rows, err := m.db.Query("SELECT ts, data FROM devices WHERE "+where, args...)
 	if err != nil {
 		return nil, 0, err
 	}

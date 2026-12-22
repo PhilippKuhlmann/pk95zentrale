@@ -3,7 +3,7 @@
 // container sent. Nothing here needs access to the network of the customer.
 
 const DTABS = [["overview", "Übersicht", "apps"], ["charts", "Alle Diagramme", "chart"], ["alerts", "Alarme", "bell"]];
-const LIMIT_SOURCES = { device: "Dieses Gerät", global: "Alle Geräte", central: "Zentrale", default: "Standard" };
+const LIMIT_SOURCES = { __proto__: null, device: "Dieses Gerät", global: "Alle Geräte", central: "Zentrale", default: "Standard" };
 const NOTES = {
   old: ["Keine Checks und Messwerte", "Das PK95 Monitoring dieses Kunden schickt bisher nur Zustand und Alarme. Es braucht eine neuere Version. Ist sie schon installiert: dort unter <i>Einstellungen → Schnittstellen → Zentrale</i> „Checks und Messwerte übermitteln“ einschalten."],
   wait: ["Checks und Messwerte kommen gleich", "Der Container schickt sie mit einer der nächsten Übertragungen."],

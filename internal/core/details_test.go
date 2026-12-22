@@ -2,10 +2,14 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"pk95zentrale/internal/metrics"
 	"pk95zentrale/internal/model"
 	"pk95zentrale/internal/store"
 )
@@ -81,5 +85,89 @@ func TestDeviceDetails(t *testing.T) {
 	}
 	if parts, _, err := e.c.Opt.Metrics.Device(in.ID, "d1"); err != nil || len(parts) != 0 {
 		t.Fatalf("after deleting: %+v %v", parts, err)
+	}
+}
+
+// Storing the values may wait for other customers; the alerts must not.
+func TestAlertsDoNotWaitForValues(t *testing.T) {
+	e := newEnv(t)
+	path := filepath.Join(t.TempDir(), "values.db")
+	m, err := metrics.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	e.c.Opt.Metrics = m
+	in, _, _, err := e.c.SaveInstance(model.Instance{Name: "A", Mode: model.ModePush, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := summary("ok")
+	s.Details = []model.DeviceDetail{{ID: "d1", Checks: []model.CheckDetail{{Key: "cpu", State: "ok"}}}}
+	if err := e.c.Ingest(in.ID, s, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := e.c.DeviceView(context.Background(), in.ID, "d1"); err != nil || len(v.Parts) != 1 {
+		t.Fatalf("details of the first summary: %+v %v", v, err)
+	}
+
+	other, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.SetMaxOpenConns(1)
+	if _, err := other.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	s.State, s.Alerts = "crit", []model.Alert{{ID: 1, DeviceName: "srv1", Severity: "crit", Started: e.now.Unix()}}
+	done := make(chan error, 1)
+	go func() { done <- e.c.Ingest(in.ID, s, "") }()
+	found := false
+	for end := time.Now().Add(2 * time.Second); !found && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		list, _ := e.c.St.ActiveAlerts(context.Background())
+		found = len(list) == 1
+	}
+	select {
+	case <-done:
+		t.Error("the values were not held up, so this test shows nothing")
+		done <- nil
+	default:
+	}
+	if _, err := other.Exec("ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil || !found {
+		t.Fatalf("alert stored in time: %v, %v", found, err)
+	}
+}
+
+func TestDecodeSummaryLimits(t *testing.T) {
+	list := func(n int, entry string) string {
+		return "[" + strings.TrimSuffix(strings.Repeat(entry+",", n), ",") + "]"
+	}
+	for name, x := range map[string]struct {
+		body string
+		want bool
+	}{
+		"most devices":     {`{"devices":` + list(maxTopList, "{}") + `}`, true},
+		"too many devices": {`{"devices":` + list(maxTopList+1, "{}") + `}`, false},
+		"too many nulls":   {`{ "details" : ` + list(maxTopList+1, " null ") + `}`, false},
+		"many checks":      {`{"details":[{"checks":` + list(maxEntries-1, "{}") + `}]}`, true},
+		"too many checks":  {`{"details":[{"checks":` + list(maxEntries, "{}") + `}]}`, false},
+		"spread out":       {`{"details":` + list(maxTopList, `{"checks":`+list(30, "{}")+`}`) + `}`, false},
+		"too deep":         {`{"x":` + strings.Repeat("[", maxNesting) + strings.Repeat("]", maxNesting) + `}`, false},
+		"only text":        {`{"instance":"` + strings.Repeat(`[,\"{`, 100_000) + `"}`, true},
+	} {
+		var s model.Summary
+		if err := DecodeSummary([]byte(x.body), &s); (err == nil) != x.want || (err != nil && !errors.Is(err, ErrTooLarge)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	var s model.Summary
+	for _, bad := range []string{"", "]", "}}", `{"devices":[`, `"\`, `{"a":"`} {
+		if err := DecodeSummary([]byte(bad), &s); err == nil || errors.Is(err, ErrTooLarge) {
+			t.Errorf("%q: %v", bad, err)
+		}
 	}
 }

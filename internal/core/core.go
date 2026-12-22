@@ -108,6 +108,9 @@ type Core struct {
 	statMu sync.Mutex // guards stats
 	stats  map[string]availStat
 
+	limMu  sync.Mutex // guards limits
+	limits map[string]deviceLimits
+
 	notifyWG   sync.WaitGroup
 	sentMu     sync.Mutex
 	sent       map[string]chan struct{} // by instance: closed when its latest message is delivered (sentMu)
@@ -126,7 +129,7 @@ type Core struct {
 // New loads settings, instances and their last status.
 func New(st *store.Store, opt Options) (*Core, error) {
 	c := &Core{St: st, Opt: opt, Notify: notify.Send, Now: time.Now, get: apiGet, settings: defaultSettings(),
-		inst: map[string]model.Instance{}, st: map[string]*model.InstanceStatus{}, pulling: map[string]bool{}, stats: map[string]availStat{}}
+		inst: map[string]model.Instance{}, st: map[string]*model.InstanceStatus{}, pulling: map[string]bool{}, stats: map[string]availStat{}, limits: map[string]deviceLimits{}}
 	c.Started = time.Now().Unix()
 	if opt.PublicDemo {
 		c.Notify, c.get = demoNoNotify, demoNoGet

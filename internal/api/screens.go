@@ -98,8 +98,13 @@ func (s *Server) sendScreen(w http.ResponseWriter, r *http.Request, sc store.Scr
 		internalErr(w, "screen", err)
 		return
 	}
+	anon := sc.Anonymous
 	for _, b := range boards {
 		out.Boards = append(out.Boards, s.C.PublicBoard(b))
+		anon = anon || b.Anonymous
+	}
+	if anon {
+		out.Name = s.C.PublicName(out.Name)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

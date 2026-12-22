@@ -400,9 +400,9 @@ async function chartsTab(box, dv, st, alive, att = []) {
   if (!alive()) return;
   const series = [], names = {};
   srcs.forEach((src, i) => {
-    const nm = Object.fromEntries((src.st.checks || []).map((c) => [c.key, c.name]));
+    const nm = new Map((src.st.checks || []).map((c) => [c.key, c.name]));
     const list = (res[i].series || []).map((x) => ({ ...x, uid: `${src.dev}:${x.id}`, dev: src.dev, prefix: src.prefix, own: i === 0, gk: `${src.dev}|${x.check_key || ""}` }));
-    list.forEach((x) => { names[x.gk] = (src.prefix ? src.prefix + " · " : "") + (nm[x.check_key] || x.check_key || "Weitere"); });
+    list.forEach((x) => { names[x.gk] = (src.prefix ? src.prefix + " · " : "") + (nm.get(x.check_key) || x.check_key || "Weitere"); });
     list.sort((a, b) => String(names[a.gk]).localeCompare(String(names[b.gk]), "de", { numeric: true }) || metricLabel(a.name).localeCompare(metricLabel(b.name), "de") || String(a.instance).localeCompare(String(b.instance), "de", { numeric: true }));
     series.push(...list);
   });

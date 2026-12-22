@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -57,6 +58,8 @@ type Server struct {
 	Opt Options
 
 	mux *http.ServeMux
+
+	pushing turns // pushes per customer
 
 	limMu sync.Mutex
 	hits  map[string]*window     // requests of screens per IP
@@ -287,6 +290,65 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 		return false
 	}
 	return true
+}
+
+func decodeSummary(w http.ResponseWriter, r *http.Request, sum *model.Summary) bool {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, core.MaxSummary))
+	if err == nil {
+		err = core.DecodeSummary(b, sum)
+	}
+	var mbe *http.MaxBytesError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &mbe):
+		writeErr(w, http.StatusRequestEntityTooLarge, "Anfrage zu groß.")
+	case errors.Is(err, core.ErrTooLarge): // a container sends it again without the details
+		writeErr(w, http.StatusRequestEntityTooLarge, err.Error())
+	default:
+		writeErr(w, http.StatusBadRequest, badJSON(err))
+	}
+	return false
+}
+
+const (
+	pushWait = 5 * time.Second
+	pushRead = 45 * time.Second
+)
+
+// turns lets one at a time in per key.
+type turns struct {
+	mu sync.Mutex
+	m  map[string]chan struct{}
+}
+
+// enter waits up to wait for its turn; done ends it.
+func (t *turns) enter(ctx context.Context, key string, wait time.Duration) (done func(), ok bool) {
+	t.mu.Lock()
+	ch := t.m[key]
+	if ch == nil {
+		if t.m == nil {
+			t.m = map[string]chan struct{}{}
+		}
+		ch = make(chan struct{}, 1)
+		t.m[key] = ch
+	}
+	t.mu.Unlock()
+	done = func() { <-ch }
+	select {
+	case ch <- struct{}{}:
+		return done, true
+	default:
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case ch <- struct{}{}:
+		return done, true
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return nil, false
 }
 
 // badJSON describes a JSON decoding error without Go type names.
@@ -831,8 +893,19 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "Der Kunde ist in der Zentrale deaktiviert.")
 		return
 	}
+	// One at a time per customer: a container sends the next one only after the answer. The wait
+	// covers one that gave up on its last push while that is still being stored.
+	done, free := s.pushing.enter(r.Context(), in.ID, pushWait)
+	if !free {
+		w.Header().Set("Retry-After", "30")
+		writeErr(w, http.StatusTooManyRequests, "Für diesen Kunden wird gerade eine andere Zusammenfassung verarbeitet.")
+		return
+	}
+	defer done()
+	// Longer than a container waits: a connection that broke off must not keep the next one out.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(pushRead))
 	var sum model.Summary
-	if !unzip(w, r) || !decodeLimit(w, r, &sum, core.MaxSummary) {
+	if !unzip(w, r) || !decodeSummary(w, r, &sum) {
 		return
 	}
 	if err := s.C.Ingest(in.ID, sum, ip); err != nil {
