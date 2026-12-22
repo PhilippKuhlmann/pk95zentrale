@@ -130,6 +130,10 @@ Uhrzeit und Anzahl unter *Einstellungen → Sicherung*). Schlägt das fehl, meld
 sichern, herunterladen (immer mit einem Passwort verschlüsselt) und wiederherstellen. Vor jeder Wiederherstellung sichert
 sie den jetzigen Stand. In eine neue Installation spielst du eine Sicherung gleich bei der Ersteinrichtung ein.
 
+Ist die laufende Datenbank beschädigt und lässt sich deshalb nicht mehr sichern, hebt die Zentrale vor der
+Wiederherstellung ihre Dateien unverändert unter `/data/backups/damaged-…` auf. Das ist keine Sicherung: Der Ordner
+erscheint nicht in der Liste und wird nie automatisch gelöscht.
+
 Die Dateien in `/data/backups` sind unverschlüsselt und enthalten alle Zugangsdaten. Sie liegen auf demselben Server: Lade
 regelmäßig eine herunter oder nimm den Ordner in die Sicherung des Docker-Hosts auf.
 
@@ -201,7 +205,8 @@ lesen mit ihrem geheimen Link nur `/api/screen` und `/api/screen/boards/{id}`.
 Push-Endpunkt für die Container: `POST /api/v1/push` mit `Authorization: Bearer pk95z_…` und der Zusammenfassung
 von PK95 Monitoring (`model.Summary`, bis 16 MB). Antworten: `200 {"ok":true,"thresholds":{"rev":…,"list":[…]}}`
 (die zentralen Schwellwerte für diesen Kunden), `401` (Token unbekannt), `403`
-(Kunde deaktiviert), `422` (keine Zusammenfassung), `429` (10 Fehlversuche in 15 Minuten von einer Adresse).
+(Kunde deaktiviert), `422` (keine Zusammenfassung), `413` (zu groß), `429` (10 Fehlversuche in
+15 Minuten von einer Adresse, oder vom selben Kunden wird gerade eine andere Zusammenfassung verarbeitet).
 
 ## Zustände eines Kunden
 

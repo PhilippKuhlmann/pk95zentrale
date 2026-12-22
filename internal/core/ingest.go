@@ -23,13 +23,74 @@ import (
 // MaxSummary bounds a summary (push body and pull answer).
 const MaxSummary = 16 << 20
 
+// Bounds of the lists in a summary: an entry of three bytes ("{},") takes a hundred times as much
+// memory once decoded. A container sends at most 15 MiB of details, with 40 bytes and more for
+// every entry, so it cannot get near maxEntries.
+const (
+	maxEntries = 500_000 // in all lists together
+	maxTopList = 20_000  // in each list of the summary itself: devices, alerts, details
+	maxNesting = 32
+)
+
+// ErrTooLarge: a summary has more entries than any container sends.
+var ErrTooLarge = errors.New("Zusammenfassung zu groß.")
+
+// DecodeSummary decodes JSON from a container. The entries are counted before anything is
+// allocated for them.
+func DecodeSummary(b []byte, v any) error {
+	if !boundedLists(b) {
+		return ErrTooLarge
+	}
+	return json.Unmarshal(b, v)
+}
+
+// boundedLists counts the entries of all lists in b. Whether b is valid is left to the decoder.
+func boundedLists(b []byte) bool {
+	type level struct {
+		list bool
+		n    int
+	}
+	stack, total := make([]level, 0, maxNesting), 0
+	for i := 0; i < len(b); i++ {
+		ch := b[i]
+		if ch <= ' ' || ch == ':' {
+			continue
+		}
+		if ch == ']' || ch == '}' {
+			stack = stack[:max(len(stack)-1, 0)]
+			continue
+		}
+		if top := len(stack) - 1; top >= 0 && stack[top].list && (ch == ',' || stack[top].n == 0) {
+			stack[top].n++
+			total++
+			if total > maxEntries || (len(stack) == 2 && stack[top].n > maxTopList) {
+				return false
+			}
+		}
+		switch ch {
+		case '[', '{':
+			if len(stack) == maxNesting {
+				return false
+			}
+			stack = append(stack, level{list: ch == '['})
+		case '"':
+			for i++; i < len(b) && b[i] != '"'; i++ {
+				if b[i] == '\\' {
+					i++
+				}
+			}
+		}
+	}
+	return true
+}
+
 // ValidateSummary checks a summary from a container before it is stored.
 func ValidateSummary(s *model.Summary) error {
 	if s.Counts == nil && s.Devices == nil && s.State == "" {
 		return errors.New("Keine Zusammenfassung von PK95 Monitoring (state, counts und devices fehlen).")
 	}
-	if len(s.Devices) > 20000 || len(s.Alerts) > 20000 {
-		return errors.New("Zusammenfassung zu groß.")
+	if len(s.Devices) > maxTopList || len(s.Alerts) > maxTopList || len(s.Details) > maxTopList {
+		return ErrTooLarge
 	}
 	if len([]rune(s.Instance)) > 200 {
 		s.Instance = string([]rune(s.Instance)[:200])
@@ -77,7 +138,9 @@ func (c *Core) Ingest(id string, s model.Summary, remoteIP string) error {
 	name := displayName(in, st)
 	quiet := !in.Enabled || in.NoAlerts || inMaintenance(in, now)
 	c.mu.Unlock()
-	c.takeDetails(id, details, now)
+	// Last, whatever happens before: writing them may wait for those of other customers, and no
+	// alert may wait for that.
+	defer c.takeDetails(id, details, now)
 
 	opened, closed, err := c.St.SyncAlerts(id, s.Alerts, now)
 	if err != nil {
@@ -258,7 +321,9 @@ func apiGet(ctx context.Context, in model.Instance, path string, v any, cert *Ce
 		}
 		return fmt.Errorf("Container antwortet mit HTTP %d.", res.StatusCode)
 	}
-	if err := json.Unmarshal(body, v); err != nil {
+	if err := DecodeSummary(body, v); errors.Is(err, ErrTooLarge) {
+		return errors.New("Antwort zu groß.")
+	} else if err != nil {
 		return errors.New("Antwort ist kein JSON von PK95 Monitoring.")
 	}
 	return nil

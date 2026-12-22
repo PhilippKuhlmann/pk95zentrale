@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"pk95zentrale/internal/model"
+	"pk95zentrale/internal/store"
 )
 
 func fl(v float64) *float64 { return &v }
@@ -29,10 +30,15 @@ func secretCustomer(t *testing.T, e *env) model.Instance {
 		Alerts: []model.Alert{
 			{ID: 1, DeviceID: "b", DeviceName: "geheim-dc01", CheckKey: "disk:C:", CheckName: "Festplatte geheim", Severity: "crit", Message: "geheim voll", Started: e.now.Unix() - 60},
 			{ID: 2, DeviceID: "b", DeviceName: "geheim-dc01", CheckKey: "geheim:x", CheckName: "geheim", Severity: "warn", Message: "geheim", Started: e.now.Unix() - 50},
+			// titles of events that look like the ones about the connection
+			{ID: 3, DeviceID: "b", DeviceName: "geheim-dc01", CheckKey: "ev:1", CheckName: "Netzlaufwerk nicht erreichbar", Severity: "warn", Message: "geheim", Started: e.now.Unix() - 40},
+			{ID: 4, DeviceID: "b", DeviceName: "geheim-dc01", CheckKey: "ev:2", CheckName: "Server wieder erreichbar", Severity: "crit", Message: "geheim", Started: e.now.Unix() - 30},
 		}}
 	first := s
 	first.Alerts = nil
-	for _, x := range []model.Summary{first, s} { // the second one writes the events of the alerts
+	solved := s
+	solved.Alerts = s.Alerts[:2]
+	for _, x := range []model.Summary{first, s, solved} { // the second one writes the events of the alerts
 		if err := e.c.Ingest(in.ID, x, "10.0.0.1"); err != nil {
 			t.Fatal(err)
 		}
@@ -315,5 +321,141 @@ func TestStats(t *testing.T) {
 	}
 	if a := *rows[0].Avail30; a < 49 || a > 51 || *rows[0].Alerts30 != 1 {
 		t.Fatalf("availability %v, alerts %d", a, *rows[0].Alerts30)
+	}
+}
+
+func TestAnonymousEvents(t *testing.T) {
+	for title, want := range map[string]string{
+		"Kunde nicht erreichbar":                          "Kunde nicht erreichbar",
+		"Instanz nicht erreichbar":                        "Kunde nicht erreichbar",
+		"Instanz wieder erreichbar":                       "Kunde wieder erreichbar",
+		"Zustand: Warnung":                                "Zustand: Warnung",
+		"Zustand: srv":                                    "",
+		"srv nicht erreichbar":                            "",
+		"srv wieder erreichbar":                           "",
+		"Benutzer „erika“ angelegt":                       "",
+		"Warnung: srv · Netzlaufwerk nicht erreichbar":    "Warnung",
+		"Kritisch: srv · Netzlaufwerk nicht erreichbar":   "Kritischer Alarm",
+		"Wieder OK: srv · Netzlaufwerk nicht erreichbar":  "Alarm beendet",
+		"Wieder OK: srv · Netzlaufwerk wieder erreichbar": "Alarm beendet",
+	} {
+		if got, ok := anonEvent(store.Event{Title: title}); got != want || ok != (want != "") {
+			t.Errorf("%s: %q %v", title, got, ok)
+		}
+	}
+}
+
+// The bar of a screen must not be green while a customer has a problem, whatever its alerts say.
+func TestBoardAlarmsCountStates(t *testing.T) {
+	e := newEnv(t)
+	push := func(name, state string, alerts ...model.Alert) string {
+		in, _, _, err := e.c.SaveInstance(model.Instance{Name: name, Mode: model.ModePush, Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.c.Ingest(in.ID, summary(state, alerts...), ""); err != nil {
+			t.Fatal(err)
+		}
+		return in.ID
+	}
+	alarms := func(ids ...string) [2]int {
+		t.Helper()
+		b := Board{Name: "x", Scope: ScopeInstances, Instances: ids}
+		crit, warn, err := e.c.BoardAlarms(context.Background(), []Board{b, b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [2]int{crit, warn}
+	}
+	started := e.now.Unix()
+	held := push("held", "crit", model.Alert{ID: 1, Severity: "crit", Held: true, Started: started})
+	warn := push("warn", "warn")
+	ok := push("ok", "ok")
+	both := push("both", "crit", model.Alert{ID: 1, Severity: "warn", Started: started}, model.Alert{ID: 2, Severity: "crit", Held: true, Started: started})
+	open := push("open", "crit", model.Alert{ID: 1, Severity: "crit", Started: started}, model.Alert{ID: 2, Severity: "crit", Started: started})
+	for _, x := range []struct {
+		ids  []string
+		want [2]int
+	}{
+		{[]string{ok}, [2]int{0, 0}}, {[]string{held}, [2]int{1, 0}}, {[]string{warn}, [2]int{0, 1}},
+		{[]string{both}, [2]int{1, 1}}, {[]string{open}, [2]int{2, 0}}, {[]string{ok, held, warn, open}, [2]int{3, 1}},
+	} {
+		if got := alarms(x.ids...); got != x.want {
+			t.Errorf("%v: %v, want %v", x.ids, got, x.want)
+		}
+	}
+	if err := e.c.SetMaintenance(held, started+3600); err != nil {
+		t.Fatal(err)
+	}
+	if got := alarms(held); got != [2]int{0, 0} {
+		t.Errorf("maintenance: %v", got)
+	}
+}
+
+func TestBarsUseTheLimitsInEffect(t *testing.T) {
+	e := newEnv(t)
+	s := e.c.Settings()
+	s.Thresholds = []model.Threshold{{Metric: "disk.usage", Warn: fl(97), Crit: fl(99)}}
+	if errs, err := e.c.SaveSettings(s); err != nil || len(errs) > 0 {
+		t.Fatal(err, errs)
+	}
+	in, _, _, _ := e.c.SaveInstance(model.Instance{Name: "A", Mode: model.ModePush, Enabled: true})
+	p, _ := e.c.PolicyFor(in.ID)
+	b := Board{Name: "x", Tiles: []Tile{{ID: "b", Kind: TileBar, Measure: "disk"}}}
+	state := func(rep *model.CentralReport, details ...model.DeviceDetail) string {
+		t.Helper()
+		x := summary("ok")
+		x.Devices[0].Disk = fl(96)
+		x.Central, x.Details = rep, details
+		if err := e.c.Ingest(in.ID, x, ""); err != nil {
+			t.Fatal(err)
+		}
+		data, err := e.c.BoardData(context.Background(), b)
+		if err != nil || len(data["b"].Items) != 1 {
+			t.Fatal(data, err)
+		}
+		return data["b"].Items[0].State
+	}
+	active := &model.CentralReport{Accept: true, Rev: p.Rev, Details: true}
+	disk := func(id, parent string, c, d float64, limits ...model.Limit) model.DeviceDetail {
+		return model.DeviceDetail{ID: id, Parent: parent, Checks: []model.CheckDetail{{Key: "disk", Values: []model.Value{
+			{Name: "disk.usage", Instance: "C:", Value: c, Time: e.now.Unix()}, {Name: "disk.usage", Instance: "D:", Value: d, Time: e.now.Unix()}}}}, Limits: limits}
+	}
+	limit := func(metric string, warn, crit float64) model.Limit {
+		return model.Limit{Threshold: model.Threshold{Metric: metric, Warn: fl(warn), Crit: fl(crit)}}
+	}
+	// without a report of the limits
+	if got := state(nil); got != "crit" { // an old container uses the built-in ones
+		t.Errorf("old: %s", got)
+	}
+	if got := state(&model.CentralReport{}); got != "crit" {
+		t.Errorf("refused: %s", got)
+	}
+	if got := state(active); got != "ok" {
+		t.Errorf("central ones in use: %s", got)
+	}
+	local := *active
+	local.Local = []string{"disk.usage"}
+	if got := state(&local); got != "" {
+		t.Errorf("own one of the container: %q", got)
+	}
+	// with one
+	if got := state(active, disk("d1", "", 50, 96, limit("disk.usage", 90, 95))); got != "crit" {
+		t.Errorf("reported: %s", got)
+	}
+	if got := state(active, disk("d1", "", 50, 96, limit("disk.usage", 40, 45), limit("disk.usage:D:", 95, 98))); got != "warn" {
+		t.Errorf("reported for the volume: %s", got)
+	}
+	if got := state(active, model.DeviceDetail{ID: "d1"}, disk("a", "d1", 20, 30, limit("disk.usage", 10, 20)), disk("b", "d1", 50, 96, limit("disk.usage", 90, 98))); got != "warn" {
+		t.Errorf("reported by an attached agent: %s", got)
+	}
+	// they are known after a restart, too
+	c, err := New(e.c.St, e.c.Opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Now = e.c.Now
+	if data, err := c.BoardData(context.Background(), b); err != nil || data["b"].Items[0].State != "warn" {
+		t.Errorf("after a restart: %+v %v", data, err)
 	}
 }

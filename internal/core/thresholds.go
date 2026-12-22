@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -195,26 +197,148 @@ func validateThresholds(list []model.Threshold, errs map[string]string) {
 	}
 }
 
-// loadState judges a value by the threshold that applies to its metric at a customer.
-func loadState(metric string, v float64, list []model.Threshold) string {
-	for _, l := range [][]model.Threshold{list, model.DefaultThresholds()} {
-		for _, t := range l {
-			if t.Metric != metric {
-				continue
+// thresholdState judges a value by a threshold; "" when that is switched off.
+func thresholdState(t model.Threshold, v float64) string {
+	hit := func(lim *float64) bool { return lim != nil && ((!t.Below && v >= *lim) || (t.Below && v <= *lim)) }
+	switch {
+	case t.Disabled:
+		return ""
+	case hit(t.Crit):
+		return model.StateCrit
+	case hit(t.Warn):
+		return model.StateWarn
+	}
+	return model.StateOK
+}
+
+func findThreshold(metric string, list []model.Threshold) (model.Threshold, bool) {
+	i := slices.IndexFunc(list, func(t model.Threshold) bool { return t.Metric == metric })
+	if i < 0 {
+		return model.Threshold{}, false
+	}
+	return list[i], true
+}
+
+// loadJudge returns how to judge the load of the devices (cpu.usage, mem.usage or disk.usage):
+// by the threshold the container reports for the device. Without a report the ones of the Zentrale
+// count where the container uses them, else the built-in ones; "" when the container has its own
+// one that is not known here.
+func (c *Core) loadJudge(metric string) func(cu customer, device string, v float64) string {
+	global := c.Settings().Thresholds
+	builtIn, _ := findThreshold(metric, model.DefaultThresholds())
+	return func(cu customer, device string, v float64) string {
+		var rep *model.CentralReport
+		if cu.st.Summary != nil {
+			rep = cu.st.Summary.Central
+		}
+		if rep == nil || rep.Details { // otherwise what is stored is from before it was switched off
+			if t, ok := c.reportedLimits(cu.in.ID)[device][metric]; ok {
+				return thresholdState(t, v)
 			}
-			hit := func(lim *float64) bool { return lim != nil && ((!t.Below && v >= *lim) || (t.Below && v <= *lim)) }
-			switch {
-			case t.Disabled:
+		}
+		if c.policyStatus(cu.in, &cu.st).State == PolicyActive {
+			if slices.ContainsFunc(rep.Local, func(m string) bool { name, _, _ := strings.Cut(m, ":"); return name == metric }) {
 				return ""
-			case hit(t.Crit):
-				return model.StateCrit
-			case hit(t.Warn):
-				return model.StateWarn
 			}
-			return model.StateOK
+			if t, ok := findThreshold(metric, effectiveThresholds(global, cu.in)); ok {
+				return thresholdState(t, v)
+			}
+		}
+		return thresholdState(builtIn, v)
+	}
+}
+
+// deviceLimits are the thresholds for the load of the devices of one customer: by device and
+// metric.
+type deviceLimits map[string]map[string]model.Threshold
+
+// limitsOfLoad picks from the details the threshold of the value DeviceSummary shows: the highest
+// one of the device or, when it has none of its own, of the agents attached to it.
+func limitsOfLoad(devs []model.DeviceDetail) deviceLimits {
+	loads := []string{"cpu.usage", "mem.usage", "disk.usage"}
+	type top struct {
+		v     float64
+		inst  string
+		found bool
+		dev   *model.DeviceDetail
+	}
+	own := func(d *model.DeviceDetail) map[string]top {
+		out := map[string]top{}
+		for _, k := range d.Checks {
+			for _, v := range k.Values {
+				if slices.Contains(loads, v.Name) && (!out[v.Name].found || v.Value > out[v.Name].v) {
+					out[v.Name] = top{v.Value, v.Instance, true, d}
+				}
+			}
+		}
+		return out
+	}
+	vals := map[string]map[string]top{}
+	for i := range devs {
+		if devs[i].Parent == "" {
+			vals[devs[i].ID] = own(&devs[i])
 		}
 	}
-	return ""
+	fromKids := map[string]bool{}
+	for i := range devs {
+		p := devs[i].Parent
+		if m, ok := vals[p]; p == "" || !ok || (len(m) > 0 && !fromKids[p]) {
+			continue
+		}
+		fromKids[p] = true
+		for name, x := range own(&devs[i]) {
+			if cur := vals[p][name]; !cur.found || x.v > cur.v {
+				vals[p][name] = x
+			}
+		}
+	}
+	out := deviceLimits{}
+	for id, m := range vals {
+		for name, x := range m {
+			for _, key := range []string{name + ":" + x.inst, name} {
+				if i := slices.IndexFunc(x.dev.Limits, func(l model.Limit) bool { return l.Metric == key }); i >= 0 {
+					if out[id] == nil {
+						out[id] = map[string]model.Threshold{}
+					}
+					out[id][name] = x.dev.Limits[i].Threshold
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// reportedLimits returns the thresholds for the load a customer reported last. After a start they
+// are read once from the stored details.
+func (c *Core) reportedLimits(id string) deviceLimits {
+	if c.Opt.Metrics == nil {
+		return nil
+	}
+	c.limMu.Lock()
+	l, ok := c.limits[id]
+	c.limMu.Unlock()
+	if ok {
+		return l
+	}
+	devs, err := c.Opt.Metrics.Devices(id)
+	if err != nil {
+		log.Printf("limits of %s: %v", id, err)
+	}
+	l = limitsOfLoad(devs)
+	c.limMu.Lock()
+	defer c.limMu.Unlock()
+	if newer, ok := c.limits[id]; ok { // a push arrived meanwhile
+		return newer
+	}
+	c.limits[id] = l
+	return l
+}
+
+func (c *Core) setReportedLimits(id string, l deviceLimits) {
+	c.limMu.Lock()
+	c.limits[id] = l
+	c.limMu.Unlock()
 }
 
 // ---- availability ----

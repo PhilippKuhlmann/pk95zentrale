@@ -495,30 +495,42 @@ func (c *Core) PreviewTile(ctx context.Context, b Board, t Tile) (TileData, map[
 	return td, nil, err
 }
 
-// BoardAlarms counts what the bar of a screen shows: unreachable customers and open alerts
-// nobody has acknowledged, of the customers of its boards.
+// BoardAlarms counts what the bar of a screen shows, of the customers of its boards: unreachable
+// customers and open alerts nobody has acknowledged. A customer whose state is worse than its
+// alerts counts, too (a container holds new alerts back for a while): with a problem on one of the
+// boards, the bar must not say that everything is fine.
 func (c *Core) BoardAlarms(ctx context.Context, boards []Board) (crit, warn int, err error) {
-	seen, inst := map[int64]bool{}, map[string]bool{}
+	seen, state, worst := map[int64]bool{}, map[string]string{}, map[string]int{}
 	for _, b := range boards {
 		d, err := c.boardData(ctx, b)
 		if err != nil {
 			return 0, 0, err
 		}
 		for _, cu := range d.cus {
-			if cu.state == model.StateOffline && !inst[cu.in.ID] {
-				inst[cu.in.ID] = true
-				crit++
-			}
+			state[cu.in.ID] = cu.state
 		}
 		for _, a := range d.alerts {
-			switch {
-			case seen[a.ID] || a.AckedBy != "":
-			case a.Severity == model.StateCrit:
-				crit++
-			default:
-				warn++
+			if seen[a.ID] || a.AckedBy != "" {
+				continue
 			}
 			seen[a.ID] = true
+			sev := model.StateWarn
+			if a.Severity == model.StateCrit {
+				sev = model.StateCrit
+				crit++
+			} else {
+				warn++
+			}
+			worst[a.InstanceID] = max(worst[a.InstanceID], stateRank[sev])
+		}
+	}
+	for id, s := range state {
+		switch {
+		case !badState(s) || stateRank[s] <= worst[id]:
+		case s == model.StateWarn:
+			warn++
+		default:
+			crit++
 		}
 	}
 	return crit, warn, nil
@@ -850,7 +862,7 @@ func (d *boardData) bars(ctx context.Context, t Tile, out *TileData) error {
 	switch t.Measure {
 	case "cpu", "mem", "disk":
 		out.Unit = "%"
-		global := d.c.Settings().Thresholds
+		judge := d.c.loadJudge(t.Measure + ".usage")
 		d.devices(func(cu customer, dv model.DeviceSummary, s string) {
 			v := map[string]*float64{"cpu": dv.CPU, "mem": dv.Mem, "disk": dv.Disk}[t.Measure]
 			if v == nil || math.IsNaN(*v) || s == model.StateDisabled || cu.state == model.StateOffline {
@@ -858,7 +870,7 @@ func (d *boardData) bars(ctx context.Context, t Tile, out *TileData) error {
 			}
 			it := entry(cu)
 			it.Name, it.Sub = d.deviceName(cu, dv.ID, dv.Type, dv.Name), cu.name
-			it.State = loadState(t.Measure+".usage", *v, effectiveThresholds(global, cu.in))
+			it.State = judge(cu, dv.ID, *v)
 			add(it, *v)
 		})
 	case "availability":
@@ -995,7 +1007,7 @@ func (d *boardData) events(ctx context.Context, t Tile, out *TileData) error {
 		if e.TS < d.now-eventsBack {
 			break
 		}
-		back := strings.HasPrefix(e.Title, "Wieder OK") || strings.HasSuffix(e.Title, " wieder erreichbar")
+		back := strings.HasPrefix(e.Title, "Wieder OK: ") || reachTitles[e.Title] == titleBack
 		if !ok || (e.Severity == "info" && !back && !slices.Contains(t.Show, "info")) {
 			continue
 		}

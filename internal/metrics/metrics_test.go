@@ -3,9 +3,11 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"pk95zentrale/internal/model"
@@ -183,5 +185,40 @@ func TestWebsitesOfOneDevice(t *testing.T) {
 	list, err := m.SeriesList("a", now, "web")
 	if err != nil || len(list) != 2 || list[0].CheckKey != "net:a" || list[0].Last != 1 || list[1].CheckKey != "net:b" || list[1].Last != 2 {
 		t.Fatalf("%+v %v", list, err)
+	}
+}
+
+func TestLimits(t *testing.T) {
+	m := open1(t)
+	long := strings.Repeat("ä", 200) // the most a container sends, twice as many bytes
+	over := strings.Repeat("x", 300)
+	val := func(name, inst, series, unit string, v float64) model.Value {
+		return model.Value{Name: name, Instance: inst, Series: series, Unit: unit, Value: v, Time: now}
+	}
+	d := dev("d", "", val("a.b", long, "", "%", 1), val("a.b", over, "", "", 2), val("a.b", "x", over, "", 3), val(over, "", "", "", 4), val("c.d", "", "", over, 5),
+		val("big", "", "", "", 1e300), val("large", "", "", "", 1e29))
+	d.Checks = append(d.Checks, model.CheckDetail{Key: over, Values: []model.Value{val("e.f", "", "", "", 6)}},
+		model.CheckDetail{Key: long, Values: []model.Value{val("g.h", "", "", "", 7)}})
+	// one push has one value per series, whatever times it claims
+	for i := range int64(50) {
+		d.Checks[0].Values = append(d.Checks[0].Values, cpu(float64(i), now-3000+i*60))
+	}
+	if err := m.Write("a", now, []model.DeviceDetail{d}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.SeriesList("a", now, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, s := range list {
+		got[s.Name] = s.Last
+	}
+	if want := map[string]float64{"a.b": 1, "g.h": 7, "large": 1e29, "cpu.usage": 0}; !maps.Equal(got, want) {
+		t.Errorf("stored: %v", got)
+	}
+	var n int
+	if err := m.db.QueryRow("SELECT COUNT(*) FROM samples").Scan(&n); err != nil || n != 4 {
+		t.Errorf("%d samples, %v", n, err)
 	}
 }

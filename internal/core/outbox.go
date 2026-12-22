@@ -23,7 +23,7 @@ import (
 // Monitoring (internal/core/outbox.go there). The public demo has none: it sends no messages.
 
 const (
-	kindOutbox   = "outbox"
+	kindOutbox   = store.KindOutbox
 	outboxMaxAge = 24 * 3600 // seconds after which an undelivered message is given up
 	outboxMax    = 500       // messages kept; the oldest are given up first
 )
