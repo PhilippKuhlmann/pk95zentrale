@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"pk95zentrale/internal/core"
+	"pk95zentrale/internal/metrics"
 	"pk95zentrale/internal/store"
 )
 
@@ -25,7 +26,12 @@ func newDemoEnv(t *testing.T, opt Options) (*tenv, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	c, err := core.New(st, core.Options{Version: "test", DataDir: filepath.Dir(db), Demo: true, PublicDemo: true})
+	values, err := metrics.Open(filepath.Join(filepath.Dir(db), metrics.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { values.Close() })
+	c, err := core.New(st, core.Options{Version: "test", DataDir: filepath.Dir(db), Demo: true, PublicDemo: true, Metrics: values})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,9 +162,7 @@ func TestDemoShowsExampleDataOnly(t *testing.T) {
 		t.Errorf("%d sample dashboards", len(boards))
 	}
 	for _, d := range e.s.C.Devices() {
-		if d.Pull {
-			paths = append(paths, "/api/instances/"+d.InstanceID+"/devices/"+d.ID)
-		}
+		paths = append(paths, "/api/instances/"+d.InstanceID+"/devices/"+d.ID)
 	}
 	for _, r := range e.s.C.Rows() {
 		paths = append(paths, "/api/instances/"+r.ID, "/api/instances/"+r.ID+"/timeline")

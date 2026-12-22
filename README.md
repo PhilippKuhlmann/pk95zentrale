@@ -15,10 +15,11 @@ Kunde C: pk95monitoring ◀──GET /api/v1/summary (API-Token pk95_…, jede M
 ```
 
 - **Push (empfohlen):** Der Container schickt seine Zusammenfassung selbst – auch hinter Firewall oder NAT beim
-  Kunden, ohne offenen Port.
+  Kunden, ohne offenen Port. Nur die Zentrale muss erreichbar sein.
 - **Abruf:** Die Zentrale holt `/api/v1/summary` vom Container. Dessen selbst signiertes Zertifikat wird per
-  SHA-256-Fingerabdruck gepinnt („Verbindung testen“ zeigt ihn an und übernimmt ihn auf Knopfdruck). Beim Abruf
-  zeigt die Zentrale zusätzlich die einzelnen Checks eines Geräts.
+  SHA-256-Fingerabdruck gepinnt („Verbindung testen“ zeigt ihn an und übernimmt ihn auf Knopfdruck).
+
+Auf beiden Wegen kommen alle Checks und Messwerte der Geräte mit, siehe [Geräte ansehen](#geräte-ansehen).
 
 ## Was die Zentrale zeigt
 
@@ -28,10 +29,35 @@ Kunde C: pk95monitoring ◀──GET /api/v1/summary (API-Token pk95_…, jede M
   Geräte-Kacheln, **Zustandsbalken über
   7 Tage** mit Erreichbarkeit (7 und 30 Tage), Geräte mit Problemen, Gerätetabelle, Alarme (aktiv und Verlauf),
   Schwellwerte, eigenes Dashboard, Verbindung (Push-URL, neuer Token, Abruf-Einstellungen), Wartungsfenster, Link ins Monitoring des Kunden.
-- **Geräte:** alle Geräte aller Kunden mit Filtern (Zustand, Kunde, Typ); der Name öffnet das Gerät im
-  Monitoring des Kunden.
+- **Geräte:** alle Geräte aller Kunden mit Filtern (Zustand, Kunde, Typ); der Name öffnet
+  das Gerät mit allen Diensten und Diagrammen.
 - **Alarme:** nicht erreichbare Kunden und aktive Alarme, nach Kunde gruppiert; Verlauf.
 - **Ereignisse:** Kunde nicht erreichbar / wieder da, Zustandswechsel, neue und beendete Alarme, Änderungen.
+
+## Geräte ansehen
+
+Das Monitoring beim Kunden ist von außen meist nicht erreichbar. Deshalb schickt jeder Container alle Checks mit ihren
+Messwerten mit. Die Geräte sehen in der Zentrale genauso aus wie im Monitoring beim Kunden:
+
+- **Gerät:** alle Dienste mit Zustand, Zusammenfassung und Verlauf der letzten 6 Stunden, als Liste oder Kacheln, mit
+  Filter und „Auffällig“. Dazu die Reiter **Alle Diagramme** und **Alarme**. Angehängte Agents stehen beim Gerät dabei.
+- **Dienst** (Klick auf eine Zeile): aktueller Wert, Erklärung, **Diagramme** von 1 Stunde bis 1 Jahr oder für einen
+  eigenen Zeitraum (hineinziehen vergrößert), alle Werte und Angaben, geltende Schwellwerte mit Herkunft, Alarmverlauf.
+- Updates, Sicherungen und Systemprotokolle, die im Monitoring eigene Seiten haben, stehen hier als Dienste beim Gerät.
+
+Die Zentrale zeigt nur an. Checks übernehmen, ausblenden, quittieren oder sofort prüfen geht im Monitoring des Kunden.
+
+Der Verlauf beginnt mit der ersten Übertragung und hat einen Messpunkt je Übertragung (Standard: alle 5 Minuten). Wer es
+feiner braucht, stellt im Container ein kürzeres Intervall ein. Ist ein Kunde nicht erreichbar, bleibt der letzte Stand
+mit seiner Uhrzeit zu sehen.
+
+Voraussetzung ist eine Version von PK95 Monitoring, die Messwerte übermittelt; einzustellen ist nichts. Abschalten lässt
+es sich im Container unter *Einstellungen → Schnittstellen → Zentrale*.
+
+**Speicherplatz:** Die Werte liegen in `/data/metrics.db`: einzeln für 3 Tage, je Stunde für 60 Tage, je Tag für
+400 Tage. Ein Kunde mit gut 20 Geräten (rund 770 Messreihen) belegt nach einem Jahr etwa 90 MB. Die Sicherung der
+Zentrale enthält sie nicht: Nach einem Umzug beginnt der Verlauf neu, außer du kopierst die Datei bei gestopptem
+Container mit.
 
 ## Dashboards und Fernseher
 
@@ -166,7 +192,7 @@ Fingerabdruck übernehmen.
 ## Schnittstelle
 
 Sitzungs-API der Oberfläche (Cookie, ändernde Anfragen brauchen `X-PK95: 1`): `/api/overview`,
-`/api/instances[/{id}]`, `/api/instances/probe`, `/api/instances/{id}/token|pull|maintenance|timeline|devices/{dev}`,
+`/api/instances[/{id}]`, `/api/instances/probe`, `/api/instances/{id}/token|pull|maintenance|timeline|devices/{dev}[/series|sparks|metrics|alerts]`,
 `/api/instances/{id}/thresholds`, `/api/thresholds`, `/api/dashboards[/{id}[/data|preview|screen]]`,
 `/api/screens[/{id}[/link]]`, `/api/devices`, `/api/alerts`, `/api/events`, `/api/settings`, `/api/system`, `/api/users`,
 `/api/account/…`, `/api/passkeys`, `/api/serverbackup`. Was welche Rolle darf, steht in `internal/api/users.go` (`routeRole`). Fernseher

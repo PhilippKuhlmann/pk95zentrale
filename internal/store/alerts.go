@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"pk95zentrale/internal/model"
@@ -121,6 +122,8 @@ func (s *Store) ActiveAlerts(ctx context.Context) ([]Alert, error) {
 // AlertQuery filters Alerts.
 type AlertQuery struct {
 	InstanceID string
+	DeviceIDs  []string // of the instance, nil = all
+	CheckKey   string
 	Before     int64 // id, for paging
 	Limit      int   // <= 0: 100
 }
@@ -135,6 +138,16 @@ func (s *Store) Alerts(ctx context.Context, q AlertQuery) ([]Alert, error) {
 	if q.InstanceID != "" {
 		sqlq += " AND instance_id = ?"
 		args = append(args, q.InstanceID)
+	}
+	if len(q.DeviceIDs) > 0 {
+		sqlq += " AND device_id IN (?" + strings.Repeat(", ?", len(q.DeviceIDs)-1) + ")"
+		for _, id := range q.DeviceIDs {
+			args = append(args, id)
+		}
+	}
+	if q.CheckKey != "" {
+		sqlq += " AND check_key = ?"
+		args = append(args, q.CheckKey)
 	}
 	if q.Before > 0 {
 		sqlq += " AND id < ?"
