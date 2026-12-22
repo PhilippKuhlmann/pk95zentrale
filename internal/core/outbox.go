@@ -20,7 +20,7 @@ import (
 // all its channels delivered it. Failed channels are tried again (outboxPauses); a message about
 // an outage or alert that is over or was reported again meanwhile is dropped. The store keeps no
 // secrets of the channels: every attempt uses the current settings. Same behaviour as PK95
-// Monitoring (internal/core/outbox.go there).
+// Monitoring (internal/core/outbox.go there). The public demo has none: it sends no messages.
 
 const (
 	kindOutbox   = "outbox"
@@ -65,11 +65,14 @@ type outbox struct {
 
 // loadOutbox reads the messages the last run could not deliver.
 func (c *Core) loadOutbox() error {
+	c.out.items = map[string]*outItem{}
+	if c.Opt.PublicDemo {
+		return nil
+	}
 	list, err := store.List[outItem](c.St, kindOutbox)
 	if err != nil {
 		return err
 	}
-	c.out.items = map[string]*outItem{}
 	for _, it := range list {
 		c.out.items[it.ID] = &it
 	}
@@ -80,7 +83,7 @@ func (c *Core) loadOutbox() error {
 func (c *Core) eventAbout(ref msgRef, end bool, severity, source, title, body string, notifyIt bool, gate string) {
 	c.event(severity, source, title, body, ref.Instance, false, gate)
 	ns := c.Settings().Notify
-	if !notifyIt || !channelsOn(ns) || !ns.Wants(gate) {
+	if !notifyIt || c.Opt.PublicDemo || !channelsOn(ns) || !ns.Wants(gate) {
 		return
 	}
 	it, before := c.enqueue(ns, c.message(severity, source, title, body), ref, end)
@@ -109,6 +112,9 @@ func (c *Core) eventAbout(ref msgRef, end bool, severity, source, title, body st
 
 // deliver sends m with the channels of ns and leaves what fails to the outbox.
 func (c *Core) deliver(ctx context.Context, ns notify.Settings, m notify.Message) {
+	if c.Opt.PublicDemo {
+		return
+	}
 	it, _ := c.enqueue(ns, m, msgRef{}, false)
 	c.attempt(ctx, it)
 }
