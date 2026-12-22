@@ -120,6 +120,14 @@ von PK95 Monitoring (`model.Summary`, bis 16 MB). Antworten: `200 {"ok":true}`, 
 
 Zustandsverlauf, beendete Alarme und Ereignisse bleiben 90 Tage (einstellbar).
 
+## Zustellung der Meldungen
+
+Lässt sich eine Meldung nicht zustellen, versucht die Zentrale es nach 1, 5 und 15 Minuten und dann stündlich
+erneut – nur über die Wege, die nicht funktioniert haben, höchstens 24 Stunden und auch nach einem Neustart. Eine
+verspätete Meldung nennt den ursprünglichen Zeitpunkt; was sich inzwischen erledigt hat, wird nicht nachgereicht.
+
+Nach einem Start der Zentrale gilt niemand sofort als ausgefallen: Erst läuft die übliche Zeit ohne Zusammenfassung ab.
+
 ## Demo
 
 `PK95_DEMO=1` startet die öffentliche Demo: Besucher können alles ansehen, aber nichts ändern.

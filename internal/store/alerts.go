@@ -72,12 +72,16 @@ func (s *Store) SyncAlerts(instanceID string, active []model.Alert, now int64) (
 		a := Alert{InstanceID: instanceID, RemoteID: r.ID, DeviceID: r.DeviceID, DeviceName: r.DeviceName, CheckKey: r.CheckKey,
 			CheckName: r.CheckName, Severity: r.Severity, Message: r.Message, Started: r.Started, AckedBy: r.AckedBy, AckedAt: r.AckedAt}
 		old, ok := known[r.ID]
+		if ok && (old.DeviceID != r.DeviceID || old.CheckKey != r.CheckKey) { // the container counts from the start again
+			old.Ended = now
+			closed, ok = append(closed, old), false
+		}
 		// An alert ended earlier comes back with the same remote id only after a container restore:
-		// reopen it (ON CONFLICT) instead of failing on the unique key.
+		// reopen it (ON CONFLICT) instead of failing on the unique key. It may be another alert then.
 		res, err := tx.Exec(`INSERT INTO alerts (instance_id, remote_id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-			ON CONFLICT (instance_id, remote_id) DO UPDATE SET device_name = excluded.device_name, check_name = excluded.check_name,
-				severity = excluded.severity, message = excluded.message, ended = 0, acked_by = excluded.acked_by, acked_at = excluded.acked_at`,
+			ON CONFLICT (instance_id, remote_id) DO UPDATE SET device_id = excluded.device_id, device_name = excluded.device_name,
+				check_key = excluded.check_key, check_name = excluded.check_name, started = excluded.started, severity = excluded.severity, message = excluded.message, ended = 0, acked_by = excluded.acked_by, acked_at = excluded.acked_at`,
 			instanceID, a.RemoteID, a.DeviceID, a.DeviceName, a.CheckKey, a.CheckName, a.Severity, a.Message, a.Started, a.AckedBy, a.AckedAt)
 		if err != nil {
 			return nil, nil, err
