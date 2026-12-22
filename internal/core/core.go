@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"pk95zentrale/internal/metrics"
 	"pk95zentrale/internal/model"
 	"pk95zentrale/internal/notify"
 	"pk95zentrale/internal/store"
@@ -42,6 +43,8 @@ type Options struct {
 	Demo      bool
 	// PublicDemo (PK95_DEMO): read-only sample data for visitors, no connection to the outside.
 	PublicDemo bool
+	// Metrics keeps the checks and values of the devices (nil: the Zentrale does not ask for them).
+	Metrics *metrics.DB
 }
 
 // GeneralSettings are the "Allgemein" settings.
@@ -231,6 +234,7 @@ func (c *Core) Tick(ctx context.Context) {
 		if err := c.St.Prune(time.Duration(days) * 24 * time.Hour); err != nil {
 			log.Printf("prune: %v", err)
 		}
+		c.pruneMetrics()
 		if err := c.St.PruneSessions(c.SessionLimits()); err != nil {
 			log.Printf("prune sessions: %v", err)
 		}
@@ -651,6 +655,11 @@ func (c *Core) DeleteInstance(id string) error {
 	}
 	if err := c.St.DeleteInstanceData(id); err != nil {
 		return err
+	}
+	if c.Opt.Metrics != nil {
+		if err := c.Opt.Metrics.Delete(id); err != nil {
+			return err
+		}
 	}
 	c.event("info", "Kunde", fmt.Sprintf("Kunde „%s“ gelöscht", name), "", "", false, "")
 	return nil

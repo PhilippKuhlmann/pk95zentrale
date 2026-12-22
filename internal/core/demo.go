@@ -143,7 +143,7 @@ func demoSummary(cu demoCustomer, ids map[string]int64, now time.Time, r *rand.R
 			s.Alerts = append(s.Alerts, model.Alert{ID: ids[key], DeviceID: id, DeviceName: d.name, CheckKey: demoKey(p.check),
 				CheckName: p.check, Severity: p.state, Message: p.msg, Started: now.Unix() - ids[key]*97})
 		}
-		demoLoad(&ds, msgs, r)
+		demoLoad(&ds, msgs, now.Unix())
 		if len(msgs) == 1 {
 			ds.Message = msgs[0]
 		} else if len(msgs) > 1 {
@@ -155,6 +155,7 @@ func demoSummary(cu demoCustomer, ids map[string]int64, now time.Time, r *rand.R
 		}
 		s.Devices = append(s.Devices, ds)
 	}
+	s.Details = demoDetails(s, now.Unix())
 	return s
 }
 
@@ -173,40 +174,16 @@ func demoKey(check string) string {
 	return "check:" + check
 }
 
-// demoLoad makes up CPU, memory and disk of servers, fitting their problems.
-func demoLoad(d *model.DeviceSummary, problems []string, r *rand.Rand) {
-	if d.Type != "agent" && d.Type != "proxmox" {
-		return
-	}
-	base := 0
-	for _, x := range d.ID {
-		base = (base*31 + int(x)) % 997
-	}
-	val := func(low, span, salt int) *float64 {
-		v := float64(low+(base*salt)%span) + float64(r.IntN(30))/10
-		return &v
-	}
-	d.CPU, d.Mem, d.Disk = val(4, 50, 7), val(38, 42, 13), val(25, 52, 19)
-	for _, p := range problems {
-		if strings.HasPrefix(p, "Festplatte") {
-			d.Disk = ptr(91)
-		}
-		if strings.HasPrefix(p, "Arbeitsspeicher") {
-			d.Mem = ptr(93)
-		}
-	}
-}
-
 // demoReport is what a simulated container says about the thresholds of the Zentrale.
 func (c *Core) demoReport(id, name string) *model.CentralReport {
 	switch name {
 	case "Bäckerei Krume":
 		return nil // an old version
 	case "Praxis Dr. Weiß":
-		return &model.CentralReport{Local: []string{}}
+		return &model.CentralReport{Local: []string{}, Details: true}
 	}
 	p, _ := c.PolicyFor(id)
-	r := &model.CentralReport{Accept: true, Rev: p.Rev, Local: []string{}}
+	r := &model.CentralReport{Accept: true, Rev: p.Rev, Local: []string{}, Details: true}
 	if name == "Muster GmbH" {
 		r.Local = []string{"disk.usage"}
 	}
@@ -297,6 +274,7 @@ func (c *Core) StartDemo(ctx context.Context) error {
 		}
 	}
 	feed(true)
+	c.demoPast(ctx)
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
@@ -315,6 +293,9 @@ func (c *Core) StartDemo(ctx context.Context) error {
 // demoIngestAt stores a summary as if it had arrived at t (the silent customer).
 func (c *Core) demoIngestAt(id string, s model.Summary, t time.Time, remoteIP string) {
 	s.Central = c.demoReport(id, s.Instance)
+	details := s.Details
+	s.Details = nil
+	c.takeDetails(id, details, t.Unix())
 	c.mu.Lock()
 	st := c.st[id]
 	st.Summary, st.LastSeen, st.Summaries, st.RemoteIP = &s, t.Unix(), 1, remoteIP

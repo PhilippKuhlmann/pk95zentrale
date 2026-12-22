@@ -59,7 +59,7 @@ func (s *demoSim) get(_ context.Context, in model.Instance, path string, v any, 
 		answer = nil
 		for _, d := range sum.Devices {
 			if url.PathEscape(d.ID) == id {
-				answer = map[string]any{"device": d, "checks": demoChecks(d, sum.Alerts)}
+				answer = map[string]any{"device": d, "checks": demoDetail(d, sum.Alerts, sum.Time).Checks}
 			}
 		}
 		if answer == nil {
@@ -71,76 +71,6 @@ func (s *demoSim) get(_ context.Context, in model.Instance, path string, v any, 
 		return err
 	}
 	return json.Unmarshal(b, v)
-}
-
-// demoCheck is a check as GET /api/v1/devices/{id} of a container reports it.
-type demoCheck struct {
-	Key   string `json:"key"`
-	Name  string `json:"name"`
-	Group string `json:"group"`
-	State string `json:"state"`
-	Msg   string `json:"msg"`
-}
-
-// demoChecks makes up the checks of a device: as many as its summary counts, the bad ones
-// matching its alerts.
-func demoChecks(d model.DeviceSummary, alerts []model.Alert) []demoCheck {
-	out := []demoCheck{}
-	add := func(group, name, state, msg string) {
-		out = append(out, demoCheck{Key: "demo:" + name, Name: name, Group: group, State: state, Msg: msg})
-	}
-	bad := map[string]bool{}
-	for _, a := range alerts {
-		if a.DeviceID == d.ID {
-			bad[a.CheckName] = true
-			add("Auffällig", a.CheckName, a.Severity, a.Message)
-		}
-	}
-	total := 0
-	for _, n := range d.Checks {
-		total += n
-	}
-	type c struct{ group, name, msg string }
-	var good []c
-	switch d.Type {
-	case "proxmox":
-		good = []c{{"Knoten", "CPU", "14 % Auslastung"}, {"Knoten", "Arbeitsspeicher", "78 GiB von 128 GiB belegt (61 %)"}, {"Knoten", "Last", "2,1 bei 32 Kernen"},
-			{"Knoten", "Root-Platte", "21 % belegt"}, {"Knoten", "Auslagerung", "nicht benutzt"}, {"Knoten", "Updates", "System ist aktuell"},
-			{"Speicher", "local", "34 % belegt"}, {"Speicher", "local-zfs", "57 % belegt"}, {"Speicher", "ZFS-Pool rpool", "ONLINE, letzter Scrub ohne Fehler"},
-			{"Platten", "Platte sda", "SMART PASSED, 31 °C"}, {"Platten", "Platte sdb", "SMART PASSED, 32 °C"}, {"Platten", "Platte sdc", "SMART PASSED, 31 °C"},
-			{"Platten", "Platte sdd", "SMART PASSED, 33 °C"}, {"Sicherung", "Sicherungen", "alle erfolgreich"}}
-		for i := 1; len(good) < 60; i++ {
-			good = append(good, c{"Gäste", fmt.Sprintf("VM %d", 100+i), "läuft"})
-		}
-	case "agent":
-		good = []c{{"System", "CPU", "6 % Auslastung"}, {"System", "Arbeitsspeicher", "5,3 GiB von 8,0 GiB belegt (66 %)"}, {"Festplatten", "Festplatte C:", "61 % belegt"},
-			{"Festplatten", "Festplatte D:", "44 % belegt"}, {"Netzwerk", "Netzwerk Ethernet0", "Empfang 1,3 MB/s, Senden 0,4 MB/s"}, {"System", "Updates", "System ist aktuell"},
-			{"System", "Ereignisprotokoll", "keine Fehler in 24 Std."}, {"System", "Auslagerung", "2 % benutzt"}, {"Status", "Erreichbarkeit", "Agent meldet sich"}, {"System", "System", "Laufzeit 23 Tage 4 Std."}}
-		for _, n := range []string{"Druckwarteschlange", "DNS-Client", "DHCP-Client", "Windows-Zeitgeber", "Server", "Arbeitsstationsdienst", "Aufgabenplanung", "Ereignisprotokoll-Dienst", "Windows-Firewall", "Remotedesktopdienste", "Anmeldedienst", "Benutzerprofildienst"} {
-			good = append(good, c{"Dienste", "Dienst " + n, "läuft"})
-		}
-	case "nut":
-		good = []c{{"USV", "Akku", "100 %"}, {"USV", "Restlaufzeit", "38 Min."}, {"USV", "Last", "27 %"}, {"USV", "Eingangsspannung", "231 V"},
-			{"USV", "Ausgangsspannung", "230 V"}, {"USV", "Status", "Netzbetrieb"}}
-	case "net":
-		good = []c{{"Dienste", "Ping", "11 ms, kein Verlust"}, {"Dienste", "HTTP", "200 OK in 84 ms"}, {"Dienste", "TLS-Zertifikat", "noch 61 Tage gültig"},
-			{"Dienste", "DNS", "Antwort in 9 ms"}}
-	default:
-		good = []c{{"System", "CPU", "9 % Auslastung"}, {"System", "Arbeitsspeicher", "41 % belegt"}, {"System", "Temperatur", "44 °C"},
-			{"System", "Lüfter", "alle in Ordnung"}, {"System", "Netzteil", "in Ordnung"}, {"System", "Laufzeit", "112 Tage"}}
-		for i := 1; len(good) < 60; i++ {
-			good = append(good, c{"Ports", fmt.Sprintf("Port %d", i), "verbunden, 1 Gbit/s"})
-		}
-	}
-	for _, g := range good {
-		if len(out) >= total {
-			break
-		}
-		if !bad[g.name] {
-			add(g.group, g.name, "ok", g.msg)
-		}
-	}
-	return out
 }
 
 // demoNoNotify drops every notification of the public demo.
@@ -252,6 +182,7 @@ func (c *Core) startPublicDemo(ctx context.Context) error {
 	}
 	_ = c.PullNow(ctx, dead) // fails by design: shows an instance that cannot be reached
 
+	c.demoPast(ctx)
 	if err := c.demoSettle(ctx, calm, dead, past, now); err != nil {
 		return err
 	}

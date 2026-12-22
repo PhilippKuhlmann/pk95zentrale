@@ -10,14 +10,18 @@ embedded vanilla-JS SPA in the PK95 Core design. Overview of features and env: `
 - Packages: `internal/store` (SQLite: settings, instances as objects, statuses with last summary, history =
   state transitions, alerts mirror, events, users/sessions), `internal/core` (`core.go`: settings, instances,
   state, events/notifications; `ingest.go`: push/pull ingest, TLS pinning, views, timeline; `boards.go`: dashboards;
+  `details.go`: checks and values of the devices (`Summary.Details`, sent because the answer to a push says `details: true`);
   `anon.go`: anonymous names; `thresholds.go`: central thresholds, handed over in the answer to a push; `demo.go`,
   `serverbackup.go`, `heartbeat.go`, `sessions.go`), `internal/backup` (backup files of the Zentrale, encryption, restore),
+  `internal/metrics` (own database `metrics.db`, not in backups: latest checks and history of the values of all devices),
   `internal/api` (`api.go`: server, auth, push endpoint, static; `handlers.go`: UI API; `users.go`: accounts and roles;
   `totp.go`, `passkeys.go`, `serverbackup.go`), `internal/app` (restarts in the process after a restore; `reset-password`).
 - Copied from PK95 Monitoring, keep in sync: `internal/notify`, `internal/app/cert.go`,
   `internal/api/password.go`, `internal/backup`, and in `internal/{api,core,store}` the files for
   users, totp, passkeys, sessions, quota, serverbackup and heartbeat (with their tests), `web/style.css` (Zentrale additions at the end), the first part of `web/app.js`
   (icons, helpers, API, toasts, dialogs, forms – up to the "PK95 Monitoring Zentrale" banner).
+- `web/device.js` is the page of a device, `web/charts.js` its charts (copied from PK95 Monitoring, keep in sync).
+- The containers cannot be reached from outside: everything to look at must come with the push, never by a link or call to them.
 - The UI calls an instance "Kunde". Dashboards, TV screens and thresholds are in `web/boards.js`.
 - Anonymous dashboards are made anonymous on the server (`core/anon.go`), never in the browser: new tile data must go
   through it.

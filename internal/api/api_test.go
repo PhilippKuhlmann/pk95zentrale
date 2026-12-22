@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 
 	"pk95zentrale/internal/core"
+	"pk95zentrale/internal/metrics"
 	"pk95zentrale/internal/model"
 	"pk95zentrale/internal/store"
 	"pk95zentrale/web"
@@ -32,7 +33,12 @@ func newTEnv(t *testing.T) *tenv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	c, err := core.New(st, core.Options{Version: "test", DataDir: dir})
+	values, err := metrics.Open(filepath.Join(dir, metrics.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { values.Close() })
+	c, err := core.New(st, core.Options{Version: "test", DataDir: dir, Metrics: values})
 	if err != nil {
 		t.Fatal(err)
 	}

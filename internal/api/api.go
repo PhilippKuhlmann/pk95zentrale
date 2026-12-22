@@ -3,6 +3,7 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -150,7 +151,8 @@ func (s *Server) routes() {
 	a("POST /api/instances/{id}/pull", s.pullNow)
 	a("POST /api/instances/{id}/maintenance", s.maintenance)
 	a("GET /api/instances/{id}/timeline", s.timeline)
-	a("GET /api/instances/{id}/devices/{dev}", s.remoteDevice)
+	a("GET /api/instances/{id}/devices/{dev}", s.device)
+	a("GET /api/instances/{id}/values", s.values)
 	a("PUT /api/instances/{id}/thresholds", s.saveInstanceThresholds)
 	a("GET /api/thresholds", s.getThresholds)
 	a("GET /api/dashboards", s.listBoards)
@@ -249,6 +251,25 @@ const maxBody = 1 << 20
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return decodeLimit(w, r, v, maxBody)
+}
+
+// unzip replaces a compressed body by its content; the limit of decodeLimit then counts for that.
+func unzip(w http.ResponseWriter, r *http.Request) bool {
+	switch r.Header.Get("Content-Encoding") {
+	case "", "identity":
+		return true
+	case "gzip":
+	default:
+		writeErr(w, http.StatusUnsupportedMediaType, "Diese Komprimierung wird nicht unterstützt.")
+		return false
+	}
+	zr, err := gzip.NewReader(http.MaxBytesReader(w, r.Body, core.MaxSummary))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Ungültige Anfrage: beschädigte Komprimierung.")
+		return false
+	}
+	r.Body = zr
+	return true
 }
 
 func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
@@ -808,7 +829,7 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sum model.Summary
-	if !decodeLimit(w, r, &sum, core.MaxSummary) {
+	if !unzip(w, r) || !decodeLimit(w, r, &sum, core.MaxSummary) {
 		return
 	}
 	if err := s.C.Ingest(in.ID, sum, ip); err != nil {
@@ -825,7 +846,7 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, "push: thresholds", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "thresholds": th})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "details": s.C.WantsDetails(), "thresholds": th})
 }
 
 // ---- static ----

@@ -21,6 +21,41 @@ type Summary struct {
 	// Central is what the container does with the thresholds of the Zentrale (only in a push,
 	// nil from versions that do not know them).
 	Central *CentralReport `json:"central,omitempty"`
+	// Details are all checks with their latest values: in a push after the Zentrale asked for them
+	// in its answer, and from GET /api/v1/summary?details=1. Older containers send none.
+	Details []DeviceDetail `json:"details,omitempty"`
+}
+
+// DeviceDetail is one device with its checks. Agents attached to a device have their own entry
+// with Parent set.
+type DeviceDetail struct {
+	ID     string        `json:"id"`
+	Parent string        `json:"parent,omitempty"` // device the agent is attached to
+	Name   string        `json:"name"`
+	Type   string        `json:"type"`
+	Checks []CheckDetail `json:"checks"`
+}
+
+// CheckDetail is one check of a DeviceDetail.
+type CheckDetail struct {
+	Key     string            `json:"key"`
+	Name    string            `json:"name"`
+	Group   string            `json:"group,omitempty"`
+	State   string            `json:"state"`
+	Message string            `json:"msg,omitempty"`
+	Since   int64             `json:"since,omitempty"` // last change of State
+	Acked   bool              `json:"acked,omitempty"`
+	Facts   map[string]string `json:"facts,omitempty"`
+	Values  []Value           `json:"values,omitempty"`
+}
+
+// Value is the latest value of a time series.
+type Value struct {
+	Name     string  `json:"n"`
+	Instance string  `json:"i,omitempty"`
+	Unit     string  `json:"u,omitempty"`
+	Value    float64 `json:"v"`
+	Time     int64   `json:"t"` // when it was measured
 }
 
 // CentralReport tells the Zentrale which of its thresholds a container uses.
@@ -28,6 +63,8 @@ type CentralReport struct {
 	Accept bool     `json:"accept"` // the container is set to take them over
 	Rev    string   `json:"rev"`    // CentralThresholds.Rev it uses, "" = none yet
 	Local  []string `json:"local"`  // metrics of them that the container's own thresholds override
+	// Details: the container is set to send Summary.Details when asked.
+	Details bool `json:"details"`
 }
 
 // CentralThresholds is the part of the answer to a push that sets the thresholds of the

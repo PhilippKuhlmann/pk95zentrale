@@ -3,8 +3,8 @@ package web
 
 import "embed"
 
-// FS contains index.html, app.js, boards.js, style.css, theme.js, the logo, the fonts and the
+// FS contains index.html, app.js, boards.js, charts.js, device.js, style.css, theme.js, the logo, the fonts and the
 // drawings of the login page.
 //
-//go:embed index.html app.js boards.js style.css theme.js logo.svg fonts plans
+//go:embed index.html app.js boards.js charts.js device.js style.css theme.js logo.svg fonts plans
 var FS embed.FS

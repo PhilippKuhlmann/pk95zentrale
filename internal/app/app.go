@@ -19,6 +19,7 @@ import (
 	"pk95zentrale/internal/api"
 	"pk95zentrale/internal/backup"
 	"pk95zentrale/internal/core"
+	"pk95zentrale/internal/metrics"
 	"pk95zentrale/internal/store"
 	"pk95zentrale/web"
 )
@@ -79,7 +80,12 @@ func run(ctx context.Context, cfg Config) (restart bool, err error) {
 		return false, err
 	}
 	defer st.Close()
-	c, err := core.New(st, core.Options{Version: cfg.Version, DataDir: cfg.DataDir, PublicURL: cfg.PublicURL, Name: cfg.Name, Demo: cfg.Demo, PublicDemo: cfg.PublicDemo})
+	values, err := metrics.Open(filepath.Join(cfg.DataDir, metrics.DBFile))
+	if err != nil {
+		return false, err
+	}
+	defer values.Close()
+	c, err := core.New(st, core.Options{Metrics: values, Version: cfg.Version, DataDir: cfg.DataDir, PublicURL: cfg.PublicURL, Name: cfg.Name, Demo: cfg.Demo, PublicDemo: cfg.PublicDemo})
 	if err != nil {
 		return false, err
 	}

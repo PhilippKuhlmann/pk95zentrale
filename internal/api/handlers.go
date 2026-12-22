@@ -235,17 +235,51 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"segments": segs, "availability": core.Availability(segs)})
 }
 
-func (s *Server) remoteDevice(w http.ResponseWriter, r *http.Request) {
+// device answers one device of a customer with its checks and series.
+func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
-	raw, err := s.C.RemoteDevice(ctx, r.PathValue("id"), r.PathValue("dev"))
+	v, err := s.C.DeviceView(ctx, r.PathValue("id"), r.PathValue("dev"))
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(raw)
+	writeJSON(w, http.StatusOK, v)
+}
+
+const (
+	maxChartSeries = 16
+	maxChartSpan   = 400 * 86400
+)
+
+// values answers the course of series: ?series=1,2&span=<seconds until now>.
+func (s *Server) values(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	span, err := strconv.ParseInt(q.Get("span"), 10, 64)
+	if err != nil || span < 60 || span > maxChartSpan {
+		writeErr(w, http.StatusBadRequest, "Ungültiger Zeitraum.")
+		return
+	}
+	var ids []int64
+	for _, x := range strings.Split(q.Get("series"), ",") {
+		id, err := strconv.ParseInt(x, 10, 64)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "Ungültige Auswahl der Messreihen.")
+			return
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) > maxChartSeries {
+		writeErr(w, http.StatusBadRequest, "Höchstens "+strconv.Itoa(maxChartSeries)+" Messreihen auf einmal.")
+		return
+	}
+	to := s.C.Now().Unix()
+	list, err := s.C.History(r.PathValue("id"), ids, to-span, to)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"from": to - span, "to": to, "series": list})
 }
 
 func (s *Server) devices(w http.ResponseWriter, r *http.Request) {

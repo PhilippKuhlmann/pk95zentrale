@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"pk95zentrale/internal/metrics"
 	"pk95zentrale/internal/model"
 	"pk95zentrale/internal/store"
 )
@@ -40,12 +40,17 @@ func blockOutside(t *testing.T) (seen func() []string) {
 
 func newPublicDemo(t *testing.T) (*Core, *time.Time) {
 	t.Helper()
+	return newPublicDemoWith(t, nil)
+}
+
+func newPublicDemoWith(t *testing.T, values *metrics.DB) (*Core, *time.Time) {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "z.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	c, err := New(st, Options{Version: "test", Demo: true, PublicDemo: true})
+	c, err := New(st, Options{Version: "test", Demo: true, PublicDemo: true, Metrics: values})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,21 +151,19 @@ func TestPublicDemoLooksLivedIn(t *testing.T) {
 }
 
 func TestPublicDemoShowsChecks(t *testing.T) {
-	c, _ := newPublicDemo(t)
+	values, err := metrics.Open(filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { values.Close() })
+	c, _ := newPublicDemoWith(t, values)
 	for _, d := range c.Devices() {
-		if !d.Pull {
-			continue
-		}
-		raw, err := c.RemoteDevice(context.Background(), d.InstanceID, d.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var v struct{ Checks []demoCheck }
-		if err := json.Unmarshal(raw, &v); err != nil {
-			t.Fatal(err)
+		v, err := c.DeviceView(context.Background(), d.InstanceID, d.ID)
+		if err != nil || len(v.Parts) != 1 || len(v.Series) == 0 {
+			t.Fatalf("%s: %+v %v", d.Name, v, err)
 		}
 		n := map[string]int{}
-		for _, x := range v.Checks {
+		for _, x := range v.Parts[0].Checks {
 			n[x.State]++
 		}
 		for k, want := range d.Checks {

@@ -28,6 +28,7 @@ var routeRole = map[string]string{
 	"GET /api/instances/{id}":               store.RoleViewer,
 	"GET /api/instances/{id}/timeline":      store.RoleViewer,
 	"GET /api/instances/{id}/devices/{dev}": store.RoleViewer,
+	"GET /api/instances/{id}/values":        store.RoleViewer,
 	"GET /api/thresholds":                   store.RoleViewer,
 	"GET /api/devices":                      store.RoleViewer,
 	"GET /api/alerts":                       store.RoleViewer,

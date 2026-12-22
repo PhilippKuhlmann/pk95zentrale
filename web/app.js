@@ -639,6 +639,7 @@ const PAGES = {};
 function route(p) {
   if (PAGES[p]) return PAGES[p];
   if (/^\/instances\/[^/]+$/.test(p)) return PAGES["/instances/:id"];
+  if (/^\/instances\/[^/]+\/devices\/[^/]+$/.test(p)) return PAGES["/instances/:id/devices/:dev"];
   if (/^\/dashboards\/[^/]+$/.test(p)) return PAGES["/dashboards"];
   return PAGES["/"];
 }
@@ -871,7 +872,7 @@ function eventRow(ev) {
 // alertRow: one active alert of an instance (Übersicht, Alarme).
 function alertRow(a, withInstance = true) {
   return `<div class="row al-row"><span class="al-sev">${sevPill(a.severity)}</span><div class="grow">
-      <div class="title">${withInstance ? `<a href="${instHref(a.instance_id, "alerts")}" data-go><b>${esc(a.instance_name)}</b></a> · ` : ""}${esc(a.device_name)}${a.check_name ? " · " + esc(a.check_name) : ""}</div>
+      <div class="title">${withInstance ? `<a href="${instHref(a.instance_id, "alerts")}" data-go><b>${esc(a.instance_name)}</b></a> · ` : ""}${a.device_id ? deviceLink(a.instance_id, a.device_id, esc(a.device_name)) : esc(a.device_name)}${a.check_name ? " · " + esc(a.check_name) : ""}</div>
       ${a.message ? `<div class="body">${esc(a.message)}</div>` : ""}
       <div class="t-sub" title="Seit ${esc(fmtTime(a.started, true))}">${esc(fmtSince(a.started))}${a.acked_by ? ` · quittiert von ${esc(a.acked_by)}` : ""}</div></div></div>`;
 }
@@ -1141,21 +1142,11 @@ function alertsTable(list, withInstance = true) {
   if (!list.length) return `<div style="padding:0 16px 16px" class="muted small">Keine Einträge.</div>`;
   return `<div class="table-wrap"><table class="resp"><thead><tr><th>Stufe</th>${withInstance ? "<th>Kunde</th>" : ""}<th>Gerät · Check</th><th>Meldung</th><th>Beginn</th><th>Dauer</th></tr></thead><tbody>
     ${list.map((a) => `<tr><td data-l="Stufe">${sevPill(a.severity)}</td>${withInstance ? `<td data-l="Kunde"><a href="${instHref(a.instance_id, "alerts")}" data-go>${esc(a.instance_name)}</a></td>` : ""}
-      <td data-l="Gerät · Check"><b>${esc(a.device_name)}</b>${a.check_name ? " · " + esc(a.check_name) : ""}</td>
+      <td data-l="Gerät · Check"><b>${a.device_id ? deviceLink(a.instance_id, a.device_id, esc(a.device_name)) : esc(a.device_name)}</b>${a.check_name ? " · " + esc(a.check_name) : ""}</td>
       <td data-l="Meldung" class="small">${esc(a.message || "")}${a.acked_by ? ` <span class="tag">quittiert von ${esc(a.acked_by)}</span>` : ""}</td>
       <td data-l="Beginn" class="nowrap small" title="${esc(fmtTime(a.started, true))}">${esc(fmtTime(a.started))}</td>
       <td data-l="Dauer" class="nowrap small">${a.ended ? esc(fmtDur(a.started, a.ended)) : pill("aktiv", a.severity === "crit" ? "rose" : "amber", true)}</td></tr>`).join("")}
   </tbody></table></div>`;
-}
-
-// loadChecks fills a table cell with the checks of a device of a pull instance.
-async function loadChecks(td, instId, devId) {
-  try {
-    const r = await GET(`/api/instances/${enc(instId)}/devices/${enc(devId)}`);
-    const checks = (r.checks || []).slice().sort((a, b) => (RANK[b.state] || 0) - (RANK[a.state] || 0) || String(a.group || "").localeCompare(String(b.group || ""), "de") || byName(a, b));
-    td.innerHTML = !checks.length ? `<div class="muted small">Keine Checks.</div>` :
-      `<div class="ck-mini">${checks.map((c) => `<div class="ck-mini-row"><span>${statePill(c.state)}</span><span class="t-main">${esc(c.name || c.key)}</span><span class="muted small">${esc(c.group || "")}</span><span class="small ${c.state === "crit" ? "cs-crit" : ""}">${esc(c.reason || c.msg || "")}${c.acked ? " · quittiert" : ""}</span></div>`).join("")}</div>`;
-  } catch (e) { td.innerHTML = callout("red", "Checks nicht abrufbar", esc(e.message)); }
 }
 
 // ---------- instance detail ----------
@@ -1166,14 +1157,13 @@ PAGES["/instances/:id"] = async (el, token) => {
   let data = null;
   let tab = ITABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   const devFilter = { q: "", state: "" };
-  const open = new Set(); // expanded device rows (pull)
   const setTab = (k) => { tab = k; history.replaceState({}, "", location.pathname + (k === "overview" ? "" : "#" + k)); draw(); };
 
   const draw = () => {
     const { instance: inst, row: r, status: st } = data;
     const sum = st.summary || null;
     const actions = [
-      monUrl(r.url) ? containerLink(r.url, "/", `${icon("external")} Monitoring öffnen`, "btn gray") : "",
+      monUrl(r.url) ? containerLink(r.url, "/", `${icon("external")} <span title="Nur im Netz des Kunden oder per VPN erreichbar">Monitoring öffnen</span>`, "btn gray") : "",
       inst.mode === "pull" ? `<button class="btn gray" type="button" data-pull data-op>${icon("refresh")} Jetzt abrufen</button>` : "",
       `<button class="btn gray" type="button" data-board data-op title="Dashboard für diesen Kunden, auch für den Fernseher">${icon("desktop")} Dashboard</button>`,
       `<button class="btn gray" type="button" data-maint data-op>${icon("wrench")} Wartung</button>`,
@@ -1221,7 +1211,7 @@ PAGES["/instances/:id"] = async (el, token) => {
         <div class="tl-legend">${[["ok", "OK"], ["warn", "Warnung"], ["crit", "Kritisch"], ["offline", "Nicht erreichbar"], ["new", "Keine Daten"]].map(([k, l]) => `<span><i class="tl-${TL_COLORS[k]}"></i>${l}</span>`).join("")}</div></div>
       <div class="dash-cols">
         <div class="dash-col"><div class="panel flush"><div class="panel-head"><div class="panel-title">Geräte mit Problemen <span class="muted small">${bad.length}</span></div><button class="btn gray sm" type="button" data-alldev>Alle Geräte</button></div>
-          <div class="rows">${bad.map((d) => `<div class="row"><span class="sdot ${{ crit: "error", warn: "warning" }[devState(d)]}"></span><div class="grow"><div class="title">${containerLink(r.url, "/devices/" + enc(d.id), `<b>${esc(d.name)}</b>`)} <span class="muted small">${esc(TYPE_LABELS[d.type] || d.type)}</span></div>${d.message ? `<div class="body">${esc(d.message)}</div>` : ""}</div>${statePill(devState(d))}</div>`).join("") ||
+          <div class="rows">${bad.map((d) => `<div class="row"><span class="sdot ${{ crit: "error", warn: "warning" }[devState(d)]}"></span><div class="grow"><div class="title">${deviceLink(r.id, d.id, `<b>${esc(d.name)}</b>`)} <span class="muted small">${esc(TYPE_LABELS[d.type] || d.type)}</span></div>${d.message ? `<div class="body">${esc(d.message)}</div>` : ""}</div>${statePill(devState(d))}</div>`).join("") ||
             `<div class="row muted">${sum ? "Alle Geräte OK." : "Noch keine Daten."}</div>`}</div></div></div>
         <div class="dash-col"><div class="panel flush"><div class="panel-head"><div class="panel-title">Ereignisse</div><a class="btn gray sm" href="/events?instance=${enc(r.id)}" data-go>Alle</a></div>
           <div class="rows">${(data.events || []).slice(0, 10).map((e) => `<div class="row ev-item" title="${esc(e.body || "")}"><span class="sdot ${evDot(e.severity)}"></span><div class="grow"><div class="title">${esc(e.title)}</div><div class="t-sub">${esc(fmtTime(e.ts))}${e.body ? " · " + esc(e.body) : ""}</div></div></div>`).join("") || `<div class="row muted">Keine Ereignisse.</div>`}</div></div></div></div>`;
@@ -1231,29 +1221,23 @@ PAGES["/instances/:id"] = async (el, token) => {
 
   const paneDevices = (pane, r, sum) => {
     if (!sum) { pane.innerHTML = empty("Noch keine Daten", "Die Geräte erscheinen mit der ersten Zusammenfassung.", "", "server"); return; }
-    const pull = data.instance.mode === "pull";
     pane.innerHTML = `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-dq placeholder="Gerät suchen …" aria-label="Gerät suchen" value="${esc(devFilter.q)}">
         <select data-dst aria-label="Zustand"><option value="">Alle Zustände</option>${Object.entries(STATES).map(([k, [l]]) => `<option value="${k}" ${devFilter.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-        <span class="muted small">${pull ? "Zeile anklicken: Checks des Geräts vom Container abrufen." : monUrl(r.url) ? "Gerätename öffnet die Seite im Monitoring des Kunden." : ""}</span></div><div data-dlist></div>`;
+        <span class="muted small">Gerätename anklicken: Verlauf und alle Checks.</span></div><div data-dlist></div>`;
     const drawList = () => {
       const q = devFilter.q.trim().toLowerCase();
       const list = (sum.devices || []).filter((d) => (!devFilter.state || devState(d) === devFilter.state) && (!q || [d.name, d.host, d.group, d.message].some((x) => String(x || "").toLowerCase().includes(q))))
         .sort((a, b) => RANK[devState(b)] - RANK[devState(a)] || String(a.group).localeCompare(String(b.group), "de") || byName(a, b));
       qs("[data-dlist]", pane).innerHTML = !list.length ? empty("Keine Geräte", devFilter.q || devFilter.state ? "Filter ändern." : "", "", "server") :
         `<div class="panel flush"><div class="table-wrap"><table class="resp dev-table"><thead><tr><th>Zustand</th><th>Gerät</th><th>Typ</th><th>Ordner</th><th>Checks</th><th>Letzter Kontakt</th></tr></thead><tbody>
-        ${list.map((d) => `<tr class="${pull ? "row-link" : ""}" data-dev="${esc(d.id)}">
+        ${list.map((d) => `<tr>
           <td data-l="Zustand">${statePill(devState(d))}</td>
-          <td data-l="Gerät">${containerLink(r.url, "/devices/" + enc(d.id), esc(d.name), "t-main")} <span class="muted small mono">${esc(d.host || "")}</span>${d.message ? `<div class="t-sub ${devState(d) === "crit" ? "cs-crit" : ""}">${esc(d.message)}</div>` : ""}</td>
+          <td data-l="Gerät">${deviceLink(r.id, d.id, esc(d.name), "t-main")} <span class="muted small mono">${esc(d.host || "")}</span>${d.message ? `<div class="t-sub ${devState(d) === "crit" ? "cs-crit" : ""}">${esc(d.message)}</div>` : ""}</td>
           <td data-l="Typ" class="nowrap">${esc(TYPE_LABELS[d.type] || d.type)}</td>
           <td data-l="Ordner" class="small">${esc(d.group || "—")}</td>
           <td data-l="Checks" class="small">${checksSummary(d.checks)}</td>
-          <td data-l="Letzter Kontakt" class="nowrap small" title="${esc(fmtTime(d.last_seen, true))}">${esc(fmtAgo(d.last_seen))}</td></tr>
-          ${open.has(d.id) ? `<tr class="ck-expand"><td colspan="6" data-checks="${esc(d.id)}">${loadingPanel()}</td></tr>` : ""}`).join("")}
+          <td data-l="Letzter Kontakt" class="nowrap small" title="${esc(fmtTime(d.last_seen, true))}">${esc(fmtAgo(d.last_seen))}</td></tr>`).join("")}
         </tbody></table></div></div>`;
-      if (pull) {
-        qsa("tr[data-dev]", pane).forEach((tr) => tr.onclick = (e) => { if (e.target.closest("a")) return; const k = tr.dataset.dev; if (open.has(k)) open.delete(k); else open.add(k); drawList(); });
-        qsa("[data-checks]", pane).forEach((td) => loadChecks(td, r.id, td.dataset.checks));
-      }
     };
     qs("[data-dq]", pane).oninput = (e) => { devFilter.q = e.target.value; drawList(); };
     qs("[data-dst]", pane).onchange = (e) => { devFilter.state = e.target.value; drawList(); };
@@ -1323,7 +1307,7 @@ PAGES["/instances/:id"] = async (el, token) => {
 PAGES["/devices"] = async (el, token) => {
   const p = new URLSearchParams(location.search);
   const f = { q: p.get("q") || "", state: p.get("state") || "", inst: p.get("instance") || "", type: p.get("type") || "" };
-  let rows = [], urls = {};
+  let rows = [];
   const draw = () => {
     const q = f.q.trim().toLowerCase();
     const insts = [...new Map(rows.map((d) => [d.instance_id, d.instance_name])).entries()].sort((a, b) => a[1].localeCompare(b[1], "de"));
@@ -1339,7 +1323,7 @@ PAGES["/devices"] = async (el, token) => {
       <div class="panel flush"><div class="table-wrap"><table class="resp dev-table"><thead><tr><th>Zustand</th><th>Gerät</th><th>Kunde</th><th>Typ</th><th>Checks</th><th>Letzter Kontakt</th></tr></thead><tbody>
       ${shown.map((d) => `<tr>
         <td data-l="Zustand">${statePill(devState(d))}</td>
-        <td data-l="Gerät">${containerLink(urls[d.instance_id], "/devices/" + enc(d.id), esc(d.name), "t-main")} <span class="muted small mono">${esc(d.host || "")}</span>${d.message ? `<div class="t-sub ${devState(d) === "crit" ? "cs-crit" : ""}">${esc(d.message)}</div>` : ""}</td>
+        <td data-l="Gerät">${deviceLink(d.instance_id, d.id, esc(d.name), "t-main")} <span class="muted small mono">${esc(d.host || "")}</span>${d.message ? `<div class="t-sub ${devState(d) === "crit" ? "cs-crit" : ""}">${esc(d.message)}</div>` : ""}</td>
         <td data-l="Kunde"><a href="${instHref(d.instance_id, "devices")}" data-go>${esc(d.instance_name)}</a>${["offline", "maintenance"].includes(d.instance_state) ? " " + iPill(d.instance_state, false) : ""}</td>
         <td data-l="Typ" class="nowrap">${esc(TYPE_LABELS[d.type] || d.type)}</td>
         <td data-l="Checks" class="small">${checksSummary(d.checks)}</td>
@@ -1350,13 +1334,12 @@ PAGES["/devices"] = async (el, token) => {
     history.replaceState({}, "", "/devices" + (qsp.toString() ? "?" + qsp : ""));
   };
   const load = async () => {
-    const [d, i] = await Promise.all([GET("/api/devices"), GET("/api/instances")]);
+    const d = await GET("/api/devices");
     if (token !== pageToken) return;
     rows = d.devices || [];
-    urls = Object.fromEntries((i.instances || []).map((x) => [x.id, x.url]));
     draw();
   };
-  el.innerHTML = pageHead("Geräte", "Alle Geräte aller Kunden aus der letzten Zusammenfassung ihrer Container." + (state.pub ? "" : " Der Gerätename öffnet die Seite im Monitoring des Kunden.")) +
+  el.innerHTML = pageHead("Geräte", "Alle Geräte aller Kunden aus der letzten Zusammenfassung ihrer Container." + " Der Gerätename öffnet Verlauf und Checks.") +
     `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-q placeholder="Gerät, Host, Meldung …" aria-label="Suchen" value="${esc(f.q)}">
       <select data-ssel aria-label="Zustand"><option value="">Alle Zustände</option><option value="bad" ${f.state === "bad" ? "selected" : ""}>Mit Problemen</option>${Object.entries(STATES).map(([k, [l]]) => `<option value="${k}" ${f.state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select data-isel aria-label="Kunde"></select>
@@ -1496,7 +1479,7 @@ async function backupPanel(box, alive) {
   const draw = () => {
     const i = info, files = i.files || [], sum = files.reduce((a, f) => a + f.size, 0);
     box.innerHTML = `<div class="panel"><div class="panel-head"><div class="panel-title">Sicherung</div></div>
-      <p class="hint" style="margin:0 0 12px">Eine Sicherung enthält die ganze Datenbank (Kunden mit ihren Zugangsdaten, Schwellwerte, Dashboards, Einstellungen, Verlauf, Benutzer) und das Zertifikat.</p>
+      <p class="hint" style="margin:0 0 12px">Eine Sicherung enthält die ganze Datenbank (Kunden mit ihren Zugangsdaten, Schwellwerte, Dashboards, Einstellungen, Verlauf, Benutzer) und das Zertifikat. Die Messwerte der Geräte sind nicht dabei.</p>
       <table class="kv">
         <tr><td>Täglich</td><td>${i.enabled ? `${pill("ein", "green", true)} <span class="muted small">nächstes Mal ${esc(fmtTime(i.next, true))}, die letzten ${esc(i.keep)} bleiben</span>` : pill("aus", "amber")}</td></tr>
         <tr><td>Letzte Sicherung</td><td>${i.last ? esc(fmtTime(i.last, true)) : '<span class="muted">noch keine</span>'}</td></tr>

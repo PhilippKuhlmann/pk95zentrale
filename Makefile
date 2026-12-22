@@ -25,6 +25,8 @@ check: vet
 	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "not gofmt-formatted:"; echo "$$files"; exit 1; fi
 	node --check web/app.js
 	node --check web/boards.js
+	node --check web/charts.js
+	node --check web/device.js
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o pk95zentrale .

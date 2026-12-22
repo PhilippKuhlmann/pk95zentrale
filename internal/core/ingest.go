@@ -65,6 +65,8 @@ func (c *Core) Ingest(id string, s model.Summary, remoteIP string) error {
 			return err
 		}
 	}
+	details := s.Details
+	s.Details = nil // kept apart from the state, see details.go
 	st.Summary = &s
 	st.LastSeen, st.Summaries, st.Error = now, st.Summaries+1, ""
 	if remoteIP != "" {
@@ -75,6 +77,7 @@ func (c *Core) Ingest(id string, s model.Summary, remoteIP string) error {
 	name := displayName(in, st)
 	quiet := !in.Enabled || in.NoAlerts || inMaintenance(in, now)
 	c.mu.Unlock()
+	c.takeDetails(id, details, now)
 
 	opened, closed, err := c.St.SyncAlerts(id, s.Alerts, now)
 	if err != nil {
@@ -144,7 +147,7 @@ func (c *Core) pull(ctx context.Context, in model.Instance) {
 	c.mu.Unlock()
 	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	s, _, err := c.fetchSummary(pctx, in)
+	s, _, err := c.fetchSummary(pctx, in, c.WantsDetails())
 	if ctx.Err() != nil {
 		return
 	}
@@ -279,11 +282,16 @@ func friendlyNetErr(err error) error {
 	return fmt.Errorf("Container nicht erreichbar: %s", msg)
 }
 
-// fetchSummary fetches GET /api/v1/summary of a pull instance.
-func (c *Core) fetchSummary(ctx context.Context, in model.Instance) (model.Summary, CertInfo, error) {
+// fetchSummary fetches GET /api/v1/summary of a pull instance, with all checks and values when
+// details is set (older containers ignore that).
+func (c *Core) fetchSummary(ctx context.Context, in model.Instance, details bool) (model.Summary, CertInfo, error) {
 	var s model.Summary
 	var cert CertInfo
-	if err := c.get(ctx, in, "/api/v1/summary", &s, &cert); err != nil {
+	path := "/api/v1/summary"
+	if details {
+		path += "?details=1"
+	}
+	if err := c.get(ctx, in, path, &s, &cert); err != nil {
 		return s, cert, err
 	}
 	return s, cert, ValidateSummary(&s)
@@ -316,7 +324,7 @@ func (c *Core) Probe(ctx context.Context, in model.Instance) ProbeResult {
 	if !validHTTPURL(in.URL) {
 		return ProbeResult{Error: "Adresse mit https:// angeben."}
 	}
-	s, cert, err := c.fetchSummary(ctx, in)
+	s, cert, err := c.fetchSummary(ctx, in, false)
 	r := ProbeResult{}
 	if cert.Fingerprint != "" {
 		r.Cert = &cert
@@ -327,22 +335,6 @@ func (c *Core) Probe(ctx context.Context, in model.Instance) ProbeResult {
 	}
 	r.OK, r.Instance, r.Version, r.State, r.Devices, r.Alerts = true, s.Instance, s.Version, s.State, len(s.Devices), len(s.Alerts)
 	return r
-}
-
-// RemoteDevice fetches GET /api/v1/devices/{id} of a pull instance (checks of one device).
-func (c *Core) RemoteDevice(ctx context.Context, instanceID, deviceID string) (json.RawMessage, error) {
-	in, err := c.Instance(instanceID)
-	if err != nil {
-		return nil, err
-	}
-	if in.Mode != model.ModePull {
-		return nil, errors.New("Details zu Checks gibt es nur bei Kunden, die die Zentrale abruft. Bei Push: im Monitoring des Kunden öffnen.")
-	}
-	var raw json.RawMessage
-	if err := c.get(ctx, in, "/api/v1/devices/"+url.PathEscape(deviceID), &raw, nil); err != nil {
-		return nil, err
-	}
-	return raw, nil
 }
 
 // PullNow fetches a pull instance at once (button "Jetzt abrufen").

@@ -1354,3 +1354,27 @@ body.screen { overflow: hidden; } body.screen.idle { cursor: none; }
 .forgot code { display: block; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r); overflow-wrap: anywhere; user-select: all; }
 /* What an account may not do is left out (role on <body>, see "roles" in app.js); the server refuses it in any case. */
 body[data-role="viewer"] [data-op], body:not([data-role="admin"]) [data-adm] { display: none !important; }
+
+/* ---------- device page: charts (copied from PK95 Monitoring) and checks ---------- */
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); grid-auto-flow: dense; align-items: start; }
+.st { --sc: var(--amber-dot); }
+.chart .avl { stroke: color-mix(in srgb, var(--sc) 70%, var(--ink)); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.chart .nowl { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
+.load-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 32px; }
+.load-grid .l { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+.ck-table td { vertical-align: top; }
+.ck-table .ck-val { width: 170px; white-space: nowrap; }
+.ck-table tr.ck-group > td { padding-top: 14px; font-weight: 600; color: var(--ink); background: transparent; }
+.ck-table tr.ck-expand .charts { gap: 12px; }
+.ck-table tr.ck-expand .chart-panel { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.ck-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+.ck-open:hover { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+.ck-table tr.ck-expand .chart-panel .panel-head, .ck-table tr.ck-expand .legend { padding: 0; }
+@media (max-width: 760px) {
+  .ck-table tbody tr:not(.ck-group):not(.ck-expand) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 16px; }
+  .ck-table tbody tr:not(.ck-group):not(.ck-expand) > td { padding: 0; border: 0; }
+  .ck-table tbody td::before { display: none; }
+  .ck-table td[data-l="Check"] { flex: 1; min-width: 0; }
+  .ck-table td[data-l="Meldung"], .ck-table td.ck-val { flex: 1 1 100%; width: auto; }
+  .ck-table td[data-l="Seit"], .ck-table td:empty { display: none; }
+}

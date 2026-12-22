@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"pk95zentrale/internal/metrics"
 	"pk95zentrale/internal/model"
 	"pk95zentrale/internal/notify"
 	"pk95zentrale/internal/store"
@@ -53,7 +54,12 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	c, err := New(st, Options{Version: "test", DataDir: t.TempDir()})
+	values, err := metrics.Open(filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { values.Close() })
+	c, err := New(st, Options{Version: "test", DataDir: t.TempDir(), Metrics: values})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +311,7 @@ func TestPullWithPinnedCertificate(t *testing.T) {
 		case "/api/v1/summary":
 			_ = json.NewEncoder(w).Encode(summary("crit"))
 		case "/api/v1/devices/d1":
-			fmt.Fprint(w, `{"device":{"id":"d1"},"checks":[{"key":"cpu","name":"CPU","state":"ok"}]}`)
+			fmt.Fprint(w, `{"device":{"id":"d1"},"checks":[{"key":"cpu","name":"CPU","state":"crit","msg":"x","reason":"97 % ≥ 90 %","metrics":[{"n":"cpu.usage","v":97,"u":"%"}]}]}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -339,9 +345,12 @@ func TestPullWithPinnedCertificate(t *testing.T) {
 	if r, _ := e.c.Row(in.ID); r.State != model.StateCrit || r.Devices != 1 {
 		t.Fatalf("row %+v", r)
 	}
-	raw, err := e.c.RemoteDevice(context.Background(), in.ID, "d1")
-	if err != nil || !strings.Contains(string(raw), `"CPU"`) {
-		t.Fatalf("remote device %s %v", raw, err)
+	v, err := e.c.DeviceView(context.Background(), in.ID, "d1") // an older container without details
+	if err != nil || len(v.Parts) != 1 || len(v.Parts[0].Checks) != 1 {
+		t.Fatalf("remote device %+v %v", v, err)
+	}
+	if k := v.Parts[0].Checks[0]; k.Name != "CPU" || k.Message != "97 % ≥ 90 %" || len(k.Values) != 1 || k.Values[0].Value != 97 {
+		t.Fatalf("remote check %+v", k)
 	}
 
 	// a different certificate (pin mismatch) makes a never-seen pull instance offline
