@@ -88,6 +88,7 @@ type Core struct {
 
 	smu      sync.RWMutex
 	settings Settings
+	out      outbox // messages not delivered yet (outbox.go)
 
 	mu      sync.Mutex // guards inst, st, pulling
 	inst    map[string]model.Instance
@@ -111,6 +112,9 @@ func New(st *store.Store, opt Options) (*Core, error) {
 	if err := st.GetSetting("settings", &c.settings); err != nil {
 		return nil, err
 	}
+	if err := c.loadOutbox(); err != nil {
+		return nil, fmt.Errorf("outbox: %w", err)
+	}
 	list, err := store.List[model.Instance](st, kindInstance)
 	if err != nil {
 		return nil, err
@@ -124,6 +128,10 @@ func New(st *store.Store, opt Options) (*Core, error) {
 		s, ok := sts[in.ID]
 		if !ok {
 			s = model.InstanceStatus{ID: in.ID, State: model.StateNew, Since: in.Created}
+		} else if s.State != model.StateNew {
+			if err := st.EnsureHistory(in.ID, s.Since, s.State); err != nil {
+				return nil, err
+			}
 		}
 		c.st[in.ID] = &s
 	}
@@ -162,7 +170,8 @@ func (c *Core) Tick(ctx context.Context) {
 			c.pulling[id] = true
 			due = append(due, in)
 		}
-		if st.LastSeen > 0 && now.Unix()-st.LastSeen > staleAfter(in) && st.State != model.StateOffline {
+		// After a start (an update, a restored backup) everybody first gets the time to report.
+		if st.LastSeen > 0 && now.Unix()-max(st.LastSeen, c.Started) > staleAfter(in) && st.State != model.StateOffline {
 			c.setStateLocked(in, st, model.StateOffline, fmt.Sprintf("Seit %s keine Zusammenfassung mehr (erwartet alle %d Min.).",
 				fmtAge(now.Unix()-st.LastSeen), in.Interval))
 			c.saveLocked(st)
@@ -176,6 +185,7 @@ func (c *Core) Tick(ctx context.Context) {
 			c.pull(ctx, in)
 		}(in)
 	}
+	c.outboxTick(ctx)
 	if now.Sub(c.lastPrune) > 24*time.Hour {
 		c.lastPrune = now
 		days := c.Settings().General.RetentionDays
@@ -700,9 +710,10 @@ func (c *Core) Event(severity, source, title, body, instanceID string, notifyIt 
 	c.event(severity, source, title, body, instanceID, notifyIt, severity)
 }
 
-// eventAsync is event for callers holding c.mu (the event itself does not take it).
+// eventAsync is event about the state of an instance for callers holding c.mu (the event itself
+// does not take it). Only an outage is a message that can be out of date later.
 func (c *Core) eventAsync(severity, source, title, body, instanceID string, notifyIt bool, gate string) {
-	c.event(severity, source, title, body, instanceID, notifyIt, gate)
+	c.eventAbout(msgRef{Instance: instanceID}, severity != "critical", severity, source, title, body, notifyIt, gate)
 }
 
 // event writes an event; the notification is filtered by gate instead of severity (a
@@ -742,18 +753,7 @@ func (c *Core) send(m notify.Message, gate string) {
 		defer c.notifyWG.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
 		defer cancel()
-		err := c.Notify(ctx, ns, m)
-		if err == nil {
-			c.notifyFail.Store(false)
-			return
-		}
-		log.Printf("notify: %v", err)
-		if c.notifyFail.CompareAndSwap(false, true) {
-			if _, err := c.St.AddEvent(store.Event{TS: c.Now().Unix(), Severity: "warning", Source: "Benachrichtigung",
-				Title: "Benachrichtigung fehlgeschlagen", Body: err.Error()}); err != nil {
-				log.Printf("event: %v", err)
-			}
-		}
+		c.deliver(ctx, ns, m)
 	}()
 }
 

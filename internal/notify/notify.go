@@ -13,8 +13,10 @@ import (
 	"net"
 	"net/http"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -78,29 +80,78 @@ var rank = map[string]int{"info": 0, "warning": 1, "critical": 2}
 // Wants reports whether a message of that severity should be sent.
 func (s Settings) Wants(sev string) bool { return rank[sev] >= rank[s.MinSeverity] }
 
-// Send delivers the message to all enabled channels and joins their errors.
-func Send(ctx context.Context, s Settings, m Message) error {
-	var errs []error
+// The channels, named as in the UI.
+const (
+	ChannelMail     = "E-Mail"
+	ChannelHook     = "Webhook"
+	ChannelTelegram = "Telegram"
+)
+
+// Channels lists the enabled channels.
+func (s Settings) Channels() []string {
+	var out []string
 	if s.MailEnabled {
-		if err := sendMail(s, m); err != nil {
-			errs = append(errs, fmt.Errorf("E-Mail: %w", err))
-		}
+		out = append(out, ChannelMail)
 	}
 	if s.HookEnabled {
-		if err := sendHook(ctx, s, m); err != nil {
-			errs = append(errs, fmt.Errorf("Webhook: %w", err))
-		}
+		out = append(out, ChannelHook)
 	}
 	if s.TelegramEnabled {
-		if err := sendTelegram(ctx, s, m); err != nil {
-			errs = append(errs, fmt.Errorf("Telegram: %w", err))
+		out = append(out, ChannelTelegram)
+	}
+	return out
+}
+
+// ChannelError is the error of one channel.
+type ChannelError struct {
+	Channel string
+	Err     error
+}
+
+func (e *ChannelError) Error() string { return e.Channel + ": " + e.Err.Error() }
+func (e *ChannelError) Unwrap() error { return e.Err }
+
+// ChannelErrors returns the channels that failed in an error of Send.
+func ChannelErrors(err error) []*ChannelError {
+	if ce, ok := err.(*ChannelError); ok {
+		return []*ChannelError{ce}
+	}
+	var out []*ChannelError
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range j.Unwrap() {
+			out = append(out, ChannelErrors(e)...)
 		}
 	}
+	return out
+}
+
+// Send delivers the message to all enabled channels at the same time, so one that hangs does not
+// hold up the others, and joins their errors in the order of Channels (ChannelErrors).
+func Send(ctx context.Context, s Settings, m Message) error {
+	channels := s.Channels()
+	errs := make([]error, len(channels))
+	var wg sync.WaitGroup
+	for i, ch := range channels {
+		wg.Go(func() {
+			if err := sendChannel(ctx, ch, s, m); err != nil {
+				errs[i] = &ChannelError{ch, err}
+			}
+		})
+	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 
-func sendMail(s Settings, m Message) error {
-	return SendMail(s, m, Recipients(s.MailTo))
+func sendChannel(ctx context.Context, channel string, s Settings, m Message) error {
+	switch channel {
+	case ChannelMail:
+		return SendMail(s, m, Recipients(s.MailTo))
+	case ChannelHook:
+		return sendHook(ctx, s, m)
+	case ChannelTelegram:
+		return sendTelegram(ctx, s, m)
+	}
+	return nil
 }
 
 // Recipients splits a comma separated list of addresses.
@@ -114,8 +165,22 @@ func Recipients(list string) []string {
 	return to
 }
 
+// Rejected is the error of a mail that went out, but not to all: the server refused the
+// addresses To. The others have it.
+type Rejected struct {
+	To  []string
+	Err error // the answers of the server
+}
+
+func (e *Rejected) Error() string {
+	return "Empfänger vom Mailserver abgelehnt: " + strings.Join(e.To, ", ") + " (" + strings.ReplaceAll(e.Err.Error(), "\n", "; ") + ")"
+}
+
+func (e *Rejected) Unwrap() error { return e.Err }
+
 // SendMail sends m by e-mail to the given addresses with the SMTP settings of s (whether or
-// not mail notifications are switched on).
+// not mail notifications are switched on). When the server refuses some of the addresses, the
+// others still get the mail and the error is a *Rejected.
 func SendMail(s Settings, m Message, to []string) error {
 	if s.SMTPHost == "" || len(to) == 0 || s.MailFrom == "" {
 		return errors.New("Server, Absender und Empfänger angeben")
@@ -155,10 +220,19 @@ func SendMail(s Settings, m Message, to []string) error {
 	if err := c.Mail(s.MailFrom); err != nil {
 		return err
 	}
+	var refused []string
+	var answers []error
 	for _, t := range to {
 		if err := c.Rcpt(t); err != nil {
-			return err
+			var answer *textproto.Error
+			if !errors.As(err, &answer) {
+				return err // no answer: the connection is gone
+			}
+			refused, answers = append(refused, t), append(answers, err)
 		}
+	}
+	if len(refused) == len(to) {
+		return fmt.Errorf("Kein Empfänger angenommen: %w", errors.Join(answers...))
 	}
 	w, err := c.Data()
 	if err != nil {
@@ -170,7 +244,12 @@ func SendMail(s Settings, m Message, to []string) error {
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The server has taken the mail: how the connection ends says nothing about it any more.
+	_ = c.Quit()
+	if len(refused) > 0 {
+		return &Rejected{To: refused, Err: errors.Join(answers...)}
+	}
+	return nil
 }
 
 func mimeHeader(s string) string {

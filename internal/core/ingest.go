@@ -89,7 +89,7 @@ func (c *Core) Ingest(id string, s model.Summary, remoteIP string) error {
 			sev = "warning"
 		}
 		want := !quiet && (fwd == "all" || (fwd == "crit" && a.Severity == "crit"))
-		c.event(sev, name, alertTitle(a), a.Message, id, want, sev)
+		c.eventAbout(alertRef(a), false, sev, name, alertTitle(a), a.Message, want, sev)
 	}
 	for _, a := range closed {
 		gate := map[string]string{"crit": "critical"}[a.Severity]
@@ -97,7 +97,7 @@ func (c *Core) Ingest(id string, s model.Summary, remoteIP string) error {
 			gate = "warning"
 		}
 		want := !quiet && (fwd == "all" || (fwd == "crit" && a.Severity == "crit"))
-		c.event("info", name, "Wieder OK: "+alertSubject(a), "", id, want, gate)
+		c.eventAbout(alertRef(a), true, "info", name, "Wieder OK: "+alertSubject(a), "", want, gate)
 	}
 	return nil
 }
@@ -157,7 +157,8 @@ func (c *Core) pull(ctx context.Context, in model.Instance) {
 		return
 	}
 	st.Error = err.Error()
-	if st.LastSeen == 0 || c.Now().Unix()-st.LastSeen > staleAfter(in) {
+	// After a start the line of the Zentrale itself may not be up yet, see Tick.
+	if st.LastSeen == 0 || c.Now().Unix()-max(st.LastSeen, c.Started) > staleAfter(in) {
 		c.setStateLocked(in, st, model.StateOffline, st.Error)
 	}
 	c.saveLocked(st)

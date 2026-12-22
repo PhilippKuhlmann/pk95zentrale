@@ -460,6 +460,16 @@ func (s *Store) AddHistory(id string, ts int64, state string) error {
 	return err
 }
 
+// EnsureHistory notes the current state of an instance that has no history at all.
+func (s *Store) EnsureHistory(id string, since int64, state string) error {
+	_, err := s.db.Exec("INSERT INTO history (instance_id, ts, state) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM history WHERE instance_id = ?1)", id, since, state)
+	return err
+}
+
+// pruneHistory keeps the last point before ?1 of every instance: its state goes on from there.
+const pruneHistory = `DELETE FROM history WHERE ts < ?1
+	AND EXISTS (SELECT 1 FROM history h WHERE h.instance_id = history.instance_id AND h.ts > history.ts AND h.ts < ?1)`
+
 // History returns the samples of an instance since from (plus the last one before it, so
 // the first interval has a state), oldest first.
 func (s *Store) History(ctx context.Context, id string, from int64) ([]Point, error) {
@@ -485,7 +495,7 @@ func (s *Store) History(ctx context.Context, id string, from int64) ([]Point, er
 // Prune removes history, ended alerts and events older than maxAge and expired sessions.
 func (s *Store) Prune(maxAge time.Duration) error {
 	cut := time.Now().Add(-maxAge).Unix()
-	for _, q := range []string{"DELETE FROM history WHERE ts < ?", "DELETE FROM alerts WHERE ended > 0 AND ended < ?",
+	for _, q := range []string{pruneHistory, "DELETE FROM alerts WHERE ended > 0 AND ended < ?",
 		"DELETE FROM events WHERE ts < ?"} {
 		if _, err := s.db.Exec(q, cut); err != nil {
 			return err
