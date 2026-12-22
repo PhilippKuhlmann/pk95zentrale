@@ -130,6 +130,10 @@ Uhrzeit und Anzahl unter *Einstellungen → Sicherung*). Schlägt das fehl, meld
 sichern, herunterladen (immer mit einem Passwort verschlüsselt) und wiederherstellen. Vor jeder Wiederherstellung sichert
 sie den jetzigen Stand. In eine neue Installation spielst du eine Sicherung gleich bei der Ersteinrichtung ein.
 
+Ist die laufende Datenbank beschädigt und lässt sich deshalb nicht mehr sichern, hebt die Zentrale vor der
+Wiederherstellung ihre Dateien unverändert unter `/data/backups/damaged-…` auf. Das ist keine Sicherung: Der Ordner
+erscheint nicht in der Liste und wird nie automatisch gelöscht.
+
 Die Dateien in `/data/backups` sind unverschlüsselt und enthalten alle Zugangsdaten. Sie liegen auf demselben Server: Lade
 regelmäßig eine herunter oder nimm den Ordner in die Sicherung des Docker-Hosts auf.
 
