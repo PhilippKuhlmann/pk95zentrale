@@ -160,6 +160,110 @@ func TestOfflineQuietInMaintenance(t *testing.T) {
 	}
 }
 
+// An outage that begins in a maintenance window is reported when the window ends and the
+// instance is still away.
+func TestOfflineReportedAfterMaintenance(t *testing.T) {
+	const alert = "Instanz nicht erreichbar"
+	for _, tc := range []struct {
+		name string
+		do   func(e *env, id string) // from ten minutes into the window on, the instance offline
+		want string
+	}{
+		{"window over", func(e *env, id string) { e.pass(51 * time.Minute) }, alert},
+		{"reported once, then back", func(e *env, id string) {
+			e.pass(51 * time.Minute)
+			e.pass(time.Hour)
+			_ = e.c.Ingest(id, summary("ok"), "")
+		}, alert + "|Instanz wieder erreichbar"},
+		{"ended by hand", func(e *env, id string) { _ = e.c.SetMaintenance(id, 0); e.pass(0) }, alert},
+		{"extended", func(e *env, id string) {
+			_ = e.c.SetMaintenance(id, e.now.Add(2*time.Hour).Unix())
+			e.pass(time.Hour)
+		}, ""},
+		{"back in the window", func(e *env, id string) {
+			_ = e.c.Ingest(id, summary("ok"), "")
+			_ = e.c.SetMaintenance(id, 0)
+			e.pass(0)
+		}, ""},
+		{"back before the next check", func(e *env, id string) {
+			e.now = e.now.Add(51 * time.Minute)
+			_ = e.c.Ingest(id, summary("ok"), "")
+			e.pass(0)
+		}, ""},
+		{"no alerts wanted", func(e *env, id string) {
+			s := e.c.Settings()
+			s.Alerts.Offline = false
+			_, _ = e.c.SaveSettings(s)
+			e.pass(51 * time.Minute)
+		}, ""},
+		{"restart in the window", func(e *env, id string) { e.restart(t); e.pass(51 * time.Minute) }, alert},
+		{"restart after the window", func(e *env, id string) {
+			e.now = e.now.Add(2 * time.Hour)
+			e.restart(t)
+			e.pass(0) // it may have come back meanwhile: first it gets the time to say so
+			if l := e.rec.titles(); len(l) != 0 {
+				t.Errorf("right after the restart: %v", l)
+			}
+			e.pass(6 * time.Minute)
+		}, alert},
+		{"back while the Zentrale was off", func(e *env, id string) {
+			e.now = e.now.Add(2 * time.Hour)
+			e.restart(t)
+			e.pass(0)
+			_ = e.c.Ingest(id, summary("ok"), "")
+			e.pass(time.Minute)
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			in, _, _, _ := e.c.SaveInstance(model.Instance{Name: "A", Mode: model.ModePush, Interval: 1, Enabled: true})
+			_ = e.c.Ingest(in.ID, summary("ok"), "")
+			since := time.Unix(e.now.Unix(), 0).Format("02.01.2006 15:04")
+			_ = e.c.SetMaintenance(in.ID, e.now.Add(time.Hour).Unix())
+			e.pass(10 * time.Minute)
+			tc.do(e, in.ID)
+			e.c.WaitNotify()
+			if got := strings.Join(e.rec.titles(), "|"); got != tc.want {
+				t.Fatalf("notified %q, want %q", got, tc.want)
+			}
+			if tc.want != "" && !strings.Contains(e.rec.msgs[0].Body, since) {
+				t.Errorf("without the start of the outage (%s): %s", since, e.rec.msgs[0].Body)
+			}
+		})
+	}
+}
+
+// What was reported before the window is not reported again after it.
+func TestOfflineBeforeMaintenanceReportedOnce(t *testing.T) {
+	e := newEnv(t)
+	in, _, _, _ := e.c.SaveInstance(model.Instance{Name: "A", Mode: model.ModePush, Interval: 1, Enabled: true})
+	_ = e.c.Ingest(in.ID, summary("ok"), "")
+	e.pass(10 * time.Minute)
+	_ = e.c.SetMaintenance(in.ID, e.now.Add(time.Hour).Unix())
+	e.pass(2 * time.Hour)
+	if got := strings.Join(e.rec.titles(), "|"); got != "Instanz nicht erreichbar" {
+		t.Fatalf("notifications: %s", got)
+	}
+}
+
+// pass lets time go by and runs the check.
+func (e *env) pass(d time.Duration) {
+	e.now = e.now.Add(d)
+	e.c.Tick(context.Background())
+	e.c.WaitNotify()
+}
+
+// restart starts the core again on the same database.
+func (e *env) restart(t *testing.T) {
+	t.Helper()
+	c, err := New(e.c.St, e.c.Opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Now, c.Notify, c.Started = e.c.Now, e.c.Notify, e.now.Unix()
+	e.c = c
+}
+
 func TestAlertMirrorAndForward(t *testing.T) {
 	e := newEnv(t)
 	s := e.c.Settings()

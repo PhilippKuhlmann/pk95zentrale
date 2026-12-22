@@ -110,4 +110,7 @@ type InstanceStatus struct {
 	RemoteIP  string   `json:"remote_ip"` // sender of the last push
 	Summaries int64    `json:"summaries"` // number of summaries received
 	Summary   *Summary `json:"summary"`   // last summary (nil before the first one)
+
+	// Unreported: went offline in a maintenance window, to be reported when the window is over.
+	Unreported bool `json:"unreported,omitempty"`
 }

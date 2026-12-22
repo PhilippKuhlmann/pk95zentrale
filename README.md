@@ -41,7 +41,7 @@ Die Container benachrichtigen ihre eigenen Empfänger. Die Zentrale ergänzt, wa
 - **Alarme weiterleiten** (optional): neue Alarme und „Wieder OK“ aller Instanzen, nur kritische oder alle.
 
 Keine Benachrichtigungen für deaktivierte Instanzen, Instanzen mit „Keine Benachrichtigungen“ und während eines
-Wartungsfensters. Wege: E-Mail, Telegram, ntfy, Gotify, Webhook (derselbe Code wie in PK95 Monitoring).
+Wartungsfensters. Fällt eine Instanz währenddessen aus und ist nach der Wartung noch weg, kommt die Meldung dann. Wege: E-Mail, Telegram, ntfy, Gotify, Webhook (derselbe Code wie in PK95 Monitoring).
 
 ## Schnellstart (Docker)
 
