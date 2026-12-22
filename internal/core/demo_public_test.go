@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"pk95zentrale/internal/model"
+	"pk95zentrale/internal/notify"
 	"pk95zentrale/internal/store"
 )
 
@@ -169,4 +170,40 @@ func TestPublicDemoShowsChecks(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The public demo sends no messages and keeps none for later, also not one it finds at the start.
+func TestPublicDemoHasNoOutbox(t *testing.T) {
+	c, now := newPublicDemo(t)
+	sent := 0
+	c.Notify = func(context.Context, notify.Settings, notify.Message) error { sent++; return errors.New("down") }
+	waiting := func(when string, want int) {
+		t.Helper()
+		c.WaitNotify()
+		l, err := store.List[outItem](c.St, kindOutbox)
+		if err != nil || len(l) != want || len(c.out.items) != 0 || sent != 0 {
+			t.Fatalf("%s: %d stored, %d waiting, %d sent, %v", when, len(l), len(c.out.items), sent, err)
+		}
+	}
+	waiting("start", 0)
+	c.Event("critical", "Test", "x", "", "", true)
+	for range 10 { // customers going offline
+		*now = now.Add(2 * time.Minute)
+		c.Tick(context.Background())
+		c.pullWG.Wait()
+	}
+	waiting("later", 0)
+
+	if err := c.St.Put(kindOutbox, "old", outItem{ID: "old", Channels: []string{notify.ChannelMail}}); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := New(c.St, c.Opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2.Notify = c.Notify
+	c = c2
+	c.Tick(context.Background())
+	c.pullWG.Wait()
+	waiting("after a restart", 1)
 }
