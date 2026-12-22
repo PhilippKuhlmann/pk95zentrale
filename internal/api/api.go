@@ -5,8 +5,9 @@ package api
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -16,6 +17,8 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +30,8 @@ import (
 
 const (
 	cookieName = "pk95zen_session"
-	sessionTTL = 7 * 24 * time.Hour
+	// sessionTTL is only the outer limit; the settings end sessions much earlier (core.Sessions)
+	sessionTTL = 400 * 24 * time.Hour
 	csp        = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
 )
 
@@ -42,6 +46,7 @@ type Options struct {
 	TrustedProxies []netip.Prefix
 	// DemoMonitoringURL is where links into a customer's monitoring lead in the public demo.
 	DemoMonitoringURL string
+	Restart           func() // start anew with a restored backup
 }
 
 // Server is the HTTP handler.
@@ -55,6 +60,15 @@ type Server struct {
 	limMu sync.Mutex
 	hits  map[string]*window     // requests of screens per IP
 	fails map[string][]time.Time // failed logins, setup codes and push tokens per IP
+	swept time.Time              // last sweep of fails (limMu)
+
+	ceremonies ceremonies // open passkey registrations and sign-ins
+	totp       totpWaits  // password sign-ins waiting for their code, open TOTP set-ups
+
+	demoLogins quota         // sign-ins of the public demo (login)
+	failEvents quota         // events about failed sign-ins (loginFailed)
+	codeEvents quota         // the same for a right password with a wrong code
+	slowDown   time.Duration // of sign-ins to an account under attack
 
 	setupMu sync.Mutex
 
@@ -70,7 +84,8 @@ type route struct {
 
 // New builds the handler.
 func New(c *core.Core, web fs.FS, opt Options) *Server {
-	s := &Server{C: c, Web: web, Opt: opt, mux: http.NewServeMux(), fails: map[string][]time.Time{}, hits: map[string]*window{}}
+	s := &Server{C: c, Web: web, Opt: opt, mux: http.NewServeMux(), fails: map[string][]time.Time{}, hits: map[string]*window{}, slowDown: 2 * time.Second,
+		demoLogins: quota{window: 15 * time.Minute, total: 2000}, failEvents: quota{window: time.Hour, total: 20}, codeEvents: quota{window: time.Hour, total: 20}}
 	s.routes()
 	return s
 }
@@ -98,9 +113,15 @@ func (s *Server) routes() {
 		m.HandleFunc(pattern, h)
 	}
 	pub("GET /api/session", s.getSession)
-	pub("POST /api/login", s.login)
-	pub("POST /api/logout", s.logout)
-	pub("POST /api/setup", s.setup)
+	// Sign-in, sign-out and setup need the CSRF header too: another site must not sign a
+	// browser in to an account of its choice (login CSRF) or out of the Zentrale.
+	pub("POST /api/login", csrf(s.login))
+	pub("POST /api/login/passkey/begin", s.loginPasskeyBegin)
+	pub("POST /api/login/passkey", s.loginPasskey)
+	pub("POST /api/login/totp", csrf(s.loginTOTP))
+	pub("POST /api/logout", csrf(s.logout))
+	pub("POST /api/setup", csrf(s.setup))
+	pub("POST /api/setup/restore", csrf(s.setupRestore))
 
 	// push from the containers (bearer push token of the instance)
 	s.routeList = append(s.routeList, route{"POST /api/v1/push", "push"})
@@ -116,7 +137,7 @@ func (s *Server) routes() {
 
 	a := func(pattern string, h http.HandlerFunc) {
 		s.routeList = append(s.routeList, route{pattern, "session"})
-		m.Handle(pattern, s.auth(h))
+		m.Handle(pattern, s.auth(pattern, h))
 	}
 	a("GET /api/overview", s.overview)
 	a("GET /api/instances", s.listInstances)
@@ -152,6 +173,29 @@ func (s *Server) routes() {
 	a("POST /api/settings/test", s.testNotify)
 	a("POST /api/settings/telegram/chats", s.telegramChats)
 	a("POST /api/account/password", s.changePassword)
+	a("GET /api/passkeys", s.listPasskeys)
+	a("POST /api/passkeys/begin", s.addPasskeyBegin)
+	a("POST /api/passkeys", s.addPasskey)
+	a("DELETE /api/passkeys/{id}", s.deletePasskey)
+	a("GET /api/account/totp", s.getTOTP)
+	a("POST /api/account/totp/begin", s.beginTOTP)
+	a("POST /api/account/totp", s.enableTOTP)
+	a("POST /api/account/totp/disable", s.disableTOTP)
+	a("POST /api/account/totp/recovery", s.newRecovery)
+	a("GET /api/users", s.listUsers)
+	a("POST /api/users", s.createUser)
+	a("PUT /api/users/{id}", s.setUserRole)
+	a("DELETE /api/users/{id}", s.deleteUser)
+	a("POST /api/users/{id}/password", s.resetUserPassword)
+	a("DELETE /api/users/{id}/passkeys", s.deleteUserPasskeys)
+	a("DELETE /api/users/{id}/totp", s.resetUserTOTP)
+	a("GET /api/serverbackup", s.getServerBackup)
+	a("PUT /api/serverbackup", s.putServerBackup)
+	a("POST /api/serverbackup/run", s.runServerBackup)
+	a("POST /api/serverbackup/restore", s.restoreUpload)
+	a("POST /api/serverbackup/files/{name}/download", s.downloadBackup)
+	a("POST /api/serverbackup/files/{name}/restore", s.restoreFile)
+	a("DELETE /api/serverbackup/files/{name}", s.deleteBackup)
 	a("GET /api/system", s.system)
 
 	m.Handle("/", s.static())
@@ -164,6 +208,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// unavailable answers when the database could not be asked. Not 401: the page would sign the user
+// out, and a program would take its token for invalid.
+func unavailable(w http.ResponseWriter, what string, err error) {
+	log.Printf("%s: %v", what, err)
+	w.Header().Set("Retry-After", "10")
+	writeErr(w, http.StatusServiceUnavailable, "Die Datenbank ist gerade nicht erreichbar. Details stehen im Protokoll des Servers.")
 }
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
@@ -278,9 +330,39 @@ func bearer(r *http.Request) string {
 
 // ---- rate limit of failures ----
 
-const tooMany = "Zu viele Fehlversuche. Bitte 15 Minuten warten."
+// maxFails failures within 15 minutes block an address or account.
+const maxFails = 10
 
-// limited reports whether ip had 10 failures in the last 15 minutes.
+// maxFailIPs bounds the failure map: beyond it, addresses without a recent failure are dropped
+// (otherwise every address that ever failed once would stay in memory).
+const maxFailIPs = 10000
+
+const (
+	tooMany       = "Zu viele Fehlversuche. Bitte 15 Minuten warten."
+	tooManyLogins = "Zu viele Anmeldungen von dieser Adresse. Bitte 15 Minuten warten."
+	// demoLoginMax: sign-ins to the public demo per address and 15 minutes (each stores a session)
+	demoLoginMax = 30
+)
+
+// limitKey is the rate limit key of the caller: its address, for IPv6 the /64 network (one
+// connection usually gets a whole /64, so per-address limits would not limit anything).
+func (s *Server) limitKey(r *http.Request) string {
+	return ipKey(s.clientIP(r))
+}
+
+func ipKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Unmap().Is4() {
+		return ip
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
+
+// limited reports whether ip (or an account, acctKey) had maxFails failures in the last 15 minutes.
 func (s *Server) limited(ip string) bool {
 	s.limMu.Lock()
 	defer s.limMu.Unlock()
@@ -295,14 +377,21 @@ func (s *Server) limited(ip string) bool {
 	} else {
 		s.fails[ip] = keep
 	}
-	return len(keep) >= 10
+	return len(keep) >= maxFails
 }
 
 func (s *Server) failed(ip string) {
 	s.limMu.Lock()
 	defer s.limMu.Unlock()
-	now := time.Now()
-	if len(s.fails) >= 10000 {
+	s.addFail(ip, time.Now())
+}
+
+// addFail records a failure (limMu held).
+func (s *Server) addFail(ip string, now time.Time) {
+	// The sweep is O(n): at most once every few seconds, not with every failure once the
+	// map is full of recent entries.
+	if len(s.fails) >= maxFailIPs && now.Sub(s.swept) >= 5*time.Second {
+		s.swept = now
 		for k, list := range s.fails {
 			if len(list) == 0 || now.Sub(list[len(list)-1]) >= 15*time.Minute {
 				delete(s.fails, k)
@@ -310,36 +399,136 @@ func (s *Server) failed(ip string) {
 		}
 	}
 	list := append(s.fails[ip], now)
-	if len(list) > 20 {
+	if len(list) > 20 { // the limit only looks at the last 10
 		list = list[len(list)-20:]
 	}
 	s.fails[ip] = list
+}
+
+// attempt counts a try for every key before the password is checked, so that parallel requests
+// cannot get past the limit. It returns nil when a key is at its limit; otherwise the caller
+// calls the result with true when the try was no failure.
+func (s *Server) attempt(keys ...string) func(ok bool) {
+	for _, k := range keys {
+		if s.limited(k) {
+			return nil
+		}
+	}
+	s.limMu.Lock()
+	defer s.limMu.Unlock()
+	for _, k := range keys {
+		if len(s.fails[k]) >= maxFails {
+			return nil
+		}
+	}
+	now := time.Now()
+	for _, k := range keys {
+		s.addFail(k, now)
+	}
+	return func(ok bool) {
+		if !ok {
+			return
+		}
+		s.limMu.Lock()
+		defer s.limMu.Unlock()
+		for _, k := range keys {
+			if i := slices.Index(s.fails[k], now); i >= 0 {
+				s.fails[k] = slices.Delete(s.fails[k], i, i+1)
+			}
+			if len(s.fails[k]) == 0 {
+				delete(s.fails, k)
+			}
+		}
+	}
+}
+
+// acctKey is the limiter key of an account (names have at most 64 characters).
+func acctKey(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if len(name) > 64 {
+		name = name[:64]
+	}
+	return "user:" + name
+}
+
+// softKey counts the failed logins of an account from every address; it slows logins down
+// but never refuses them.
+func softKey(acct string) string { return "soft:" + acct }
+
+// ownKey is the limiter key for passwords asked of somebody already signed in. It counts per
+// session: failed sign-ins of strangers must not keep the owner from changing the password, nor
+// one stolen session from another.
+func ownKey(r *http.Request) string {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return "session:"
+	}
+	h := sha256.Sum256([]byte(c.Value))
+	return "session:" + hex.EncodeToString(h[:])
+}
+
+// loginFailed notes a failed sign-in in the log (every one, e.g. for fail2ban) and in the events (one
+// per address and hour in each of the two quotas: the log of events is for people; a known password
+// must not go unnoticed because of the failures before it). Never pass what was typed as the name of an
+// unknown account: sometimes it is the password.
+func (s *Server) loginFailed(r *http.Request, events *quota, reason, who string) {
+	ip := s.clientIP(r)
+	log.Printf("login failed from %s: %s", ip, reason)
+	if s.C.Opt.PublicDemo { // visitors would see each other's addresses
+		return
+	}
+	if _, ok := events.take(time.Now(), quotaKey{s.limitKey(r), 1}); ok {
+		s.C.Event("info", "System", "Anmeldung fehlgeschlagen", "Von "+ip+", "+who+". Weitere Fehlversuche dieser Adresse stehen eine Stunde lang nur im Protokoll des Servers.", "", false)
+	}
 }
 
 // ---- auth ----
 
 type ctxKey struct{}
 
-// auth requires a session; mutating requests also need the header X-PK95: 1 (a custom
-// header forces a CORS preflight, so other sites cannot send them).
-func (s *Server) auth(next http.HandlerFunc) http.Handler {
+// auth requires a session with the role the route needs (see routeRole); mutating requests also need the header X-PK95: 1 (a custom header
+// forces a CORS preflight, so other sites cannot send them).
+func (s *Server) auth(pattern string, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(cookieName)
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "Bitte anmelden.")
 			return
 		}
-		u, err := s.C.St.SessionUser(c.Value)
-		if err != nil {
+		lim := s.C.SessionLimits()
+		ss, err := s.C.St.Session(c.Value, lim)
+		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusUnauthorized, "Sitzung abgelaufen, bitte neu anmelden.")
+			return
+		}
+		if err != nil {
+			unavailable(w, "session", err)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-PK95") != "1" {
 			writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+		if userActive(r) {
+			_ = s.C.St.TouchSession(c.Value, lim)
+		}
+		if !allowed(ss.User, pattern) {
+			writeErr(w, http.StatusForbidden, "Dafür fehlen die Rechte: Nötig ist die Rolle „"+roleNames[requiredRole(pattern)]+"“.")
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ss.User)))
 	})
+}
+
+// csrf rejects a request without the header X-PK95: 1 (see auth).
+func csrf(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-PK95") != "1" {
+			writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
+			return
+		}
+		next(w, r)
+	}
 }
 
 func currentUser(r *http.Request) store.User {
@@ -359,28 +548,62 @@ func (s *Server) setupCode() string {
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	n, _ := s.C.St.UserCount()
-	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "name": s.C.Name(), "demo": s.C.Opt.Demo}
+	n, err := s.C.St.UserCount()
+	if err != nil {
+		unavailable(w, "session", err) // no account would offer the setup
+		return
+	}
+	passkeys, _ := s.C.St.HasPasskeys("") // the login page offers them only when there are any
+	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "name": s.C.Name(), "demo": s.C.Opt.Demo, "passkeys": passkeys}
 	if s.C.Opt.PublicDemo {
 		resp["public_demo"] = s.demoInfo()
 	}
 	if c, err := r.Cookie(cookieName); err == nil {
-		if u, err := s.C.St.SessionUser(c.Value); err == nil {
-			resp["user"] = u.Username
+		lim := s.C.SessionLimits()
+		if userActive(r) {
+			_ = s.C.St.TouchSession(c.Value, lim) // leaves a session alone that has ended
+		}
+		ss, err := s.C.St.Session(c.Value, lim)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			unavailable(w, "session", err) // "no user" would end the session in the page
+			return
+		}
+		if err == nil {
+			resp["user"], resp["role"] = ss.User.Username, ss.User.Role
+			resp["session"] = map[string]any{"left": ss.Left, "max": ss.Max, "idle_minutes": s.C.Sessions().IdleMinutes}
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// secureCookie: HTTPS directly, or plain HTTP behind a reverse proxy that terminated HTTPS.
+// userActive reports a request the person caused (a change, or a read while they were using
+// the page), as opposed to the page refreshing itself. Only these keep a session from ending
+// for inactivity.
+func userActive(r *http.Request) bool {
+	return (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("X-PK95-Active") == "1"
+}
+
+// secureCookie: HTTPS directly, or plain HTTP from a reverse proxy that terminated HTTPS
+// (X-Forwarded-Proto: https, only trusted from a loopback or private address).
 func (s *Server) secureCookie(r *http.Request) bool {
 	return s.Opt.Secure || (s.fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
 }
 
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int64) error {
+// startSession signs the user in; passkeyID is the passkey used, 0 for a password. ErrNotFound: the
+// password is no longer the one u was checked with.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u store.User, passkeyID int64) error {
 	tok := randomToken(32)
-	if err := s.C.St.CreateSession(tok, userID, sessionTTL); err != nil {
+	var err error
+	if passkeyID == 0 {
+		err = s.C.St.CreatePasswordSession(tok, u, sessionTTL)
+	} else {
+		err = s.C.St.CreateSession(tok, u.ID, passkeyID, sessionTTL)
+	}
+	if err != nil {
 		return err
+	}
+	if err := s.C.St.NoteLogin(u.ID); err != nil {
+		log.Printf("note login: %v", err)
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.secureCookie(r),
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
@@ -388,31 +611,69 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	ip := s.clientIP(r)
-	if s.limited(ip) {
-		writeErr(w, http.StatusTooManyRequests, tooMany)
-		return
-	}
 	var req struct{ Username, Password string }
 	if !decode(w, r, &req) {
 		return
 	}
+	// The hard limit counts per address and per account and address: somebody else cannot
+	// lock the owner out of the account. Failures of an account from all addresses together
+	// (many or spoofed addresses) only slow further tries down.
+	ip, acct, peer := s.limitKey(r), acctKey(req.Username), "peer:"+ipKey(remoteIP(r))
+	if s.C.Opt.PublicDemo {
+		if _, ok := s.demoLogins.take(time.Now(), quotaKey{ip, demoLoginMax}); !ok {
+			writeErr(w, http.StatusTooManyRequests, tooManyLogins)
+			return
+		}
+	}
+	done := s.attempt(ip, acct+"@"+ip)
+	if done == nil {
+		writeErr(w, http.StatusTooManyRequests, tooMany)
+		return
+	}
+	// Without PK95_TRUSTED_PROXIES anybody in the network can name another address with every
+	// try: the connection itself counts, too. Only slower as well, it may be a proxy everybody uses.
+	if !s.C.Opt.PublicDemo && (s.limited(softKey(acct)) || s.limited(softKey(peer))) { // the demo's visitors share one account
+		time.Sleep(s.slowDown)
+	}
 	u, err := s.C.St.UserByName(strings.TrimSpace(req.Username))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		done(true)
+		unavailable(w, "login", err)
+		return
+	}
 	hash := u.Hash
 	if err != nil {
 		hash = dummyHash()
 	}
-	if !checkPassword(hash, req.Password) || err != nil {
-		s.failed(ip)
+	valid := checkPassword(hash, req.Password) && err == nil
+	if valid && u.TOTP != "" { // the session starts with the code from the app (loginTOTP)
+		done(true)
+		writeJSON(w, http.StatusOK, map[string]any{"totp": true, "ticket": s.totp.add(totpWait{userID: u.ID, hash: u.Hash})})
+		return
+	}
+	if valid {
+		err = s.startSession(w, r, u, 0)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			done(true)
+			internalErr(w, "login", err)
+			return
+		}
+		valid = err == nil // not found: the password was changed while it was checked
+	}
+	if !valid {
+		reason, who := "unknown user name", "unbekannter Benutzername"
+		if u.ID != 0 {
+			reason, who = "wrong password for "+strconv.Quote(u.Username), "Konto „"+u.Username+"“"
+		}
+		s.loginFailed(r, &s.failEvents, reason, who)
+		s.failed(softKey(acct))
+		s.failed(softKey(peer))
 		time.Sleep(400 * time.Millisecond)
 		writeErr(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch.")
 		return
 	}
-	if err := s.startSession(w, r, u.ID); err != nil {
-		internalErr(w, "login: session", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": u.Username})
+	done(true)
+	writeJSON(w, http.StatusOK, sessionUser(u))
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -435,30 +696,14 @@ func validPassword(pw string) string {
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
-	ip := s.clientIP(r)
-	if s.limited(ip) {
-		writeErr(w, http.StatusTooManyRequests, tooMany)
-		return
-	}
 	var req struct{ Code, Username, Password string }
 	if !decode(w, r, &req) {
 		return
 	}
+	// One setup at a time: the user count check and CreateUser must not interleave.
 	s.setupMu.Lock()
 	defer s.setupMu.Unlock()
-	n, err := s.C.St.UserCount()
-	if err != nil {
-		internalErr(w, "setup: user count", err)
-		return
-	}
-	if n > 0 {
-		writeErr(w, http.StatusConflict, "Die Einrichtung ist bereits abgeschlossen.")
-		return
-	}
-	code := s.setupCode()
-	if code == "" || subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(req.Code))), []byte(code)) != 1 {
-		s.failed(ip)
-		fieldErrs(w, map[string]string{"code": "Einrichtungscode stimmt nicht. Er steht im Protokoll des Containers (docker logs) und in der Datei setup-code im Datenverzeichnis."})
+	if !s.checkSetupCode(w, r, req.Code) {
 		return
 	}
 	errs := map[string]string{}
@@ -474,18 +719,18 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := hashPassword(req.Password)
 	if err != nil {
-		internalErr(w, "setup: hash", err)
+		fail(w, err)
 		return
 	}
 	id, err := s.C.St.CreateUser(req.Username, hash)
 	if err != nil {
-		internalErr(w, "setup: create user", err)
+		fail(w, err)
 		return
 	}
 	_ = os.Remove(SetupCodePath(s.C.Opt.DataDir))
-	_ = s.startSession(w, r, id)
+	_ = s.startSession(w, r, store.User{ID: id, Hash: hash}, 0)
 	s.C.Event("info", "System", "Einrichtung abgeschlossen", "Konto „"+req.Username+"“ angelegt.", "", false)
-	writeJSON(w, http.StatusOK, map[string]any{"user": req.Username})
+	writeJSON(w, http.StatusOK, sessionUser(store.User{Username: req.Username, Role: store.RoleAdmin}))
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
@@ -496,31 +741,41 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ip := s.clientIP(r)
-	if s.limited(ip) {
+	u := currentUser(r)
+	done := s.attempt(ownKey(r))
+	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
 	}
-	u := currentUser(r)
 	if !checkPassword(u.Hash, req.Old) {
-		s.failed(ip)
 		fieldErrs(w, map[string]string{"old": "Aktuelles Passwort stimmt nicht."})
 		return
 	}
+	done(true)
 	if m := validPassword(req.New); m != "" {
 		fieldErrs(w, map[string]string{"new": m})
 		return
 	}
 	hash, err := hashPassword(req.New)
 	if err != nil {
-		internalErr(w, "password: hash", err)
+		fail(w, err)
 		return
 	}
 	c, _ := r.Cookie(cookieName)
-	if err := s.C.St.SetPassword(u.ID, hash, c.Value); err != nil {
-		internalErr(w, "password: store", err)
+	err = s.C.St.SetPassword(u.ID, u.Hash, hash, c.Value)
+	if errors.Is(err, store.ErrNotFound) {
+		fieldErrs(w, map[string]string{"old": "Das Passwort wurde gerade an anderer Stelle geändert."})
 		return
 	}
+	if err != nil {
+		internalErr(w, "password", err)
+		return
+	}
+	body := "Von " + s.clientIP(r) + ". Alle anderen Anmeldungen des Kontos wurden beendet."
+	if list, err := s.C.St.Passkeys(u.ID); err == nil && len(list) > 0 {
+		body += " Eingerichtete Passkeys bleiben gültig – unbekannte bitte entfernen."
+	}
+	s.C.Event("info", "System", "Benutzer „"+u.Username+"“ hat das Passwort geändert", body, "", false)
 	ok(w)
 }
 

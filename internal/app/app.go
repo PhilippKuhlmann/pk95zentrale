@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"pk95zentrale/internal/api"
+	"pk95zentrale/internal/backup"
 	"pk95zentrale/internal/core"
 	"pk95zentrale/internal/store"
 	"pk95zentrale/web"
@@ -38,34 +39,49 @@ type Config struct {
 	TrustedProxies    string // PK95_TRUSTED_PROXIES: addresses and CIDR ranges
 }
 
-// Run starts everything and blocks until ctx is done.
+// Run starts everything and blocks until ctx is done. A restore of a backup replaces the
+// database, so it starts everything anew.
 func Run(ctx context.Context, cfg Config) error {
+	for {
+		again, err := run(ctx, cfg)
+		if err != nil || !again || ctx.Err() != nil {
+			return err
+		}
+		log.Printf("restarting with the restored backup")
+	}
+}
+
+func run(ctx context.Context, cfg Config) (restart bool, err error) {
 	proxies, err := api.ParseTrustedProxies(cfg.TrustedProxies)
 	if err != nil {
-		return fmt.Errorf("PK95_TRUSTED_PROXIES: %w", err)
+		return false, fmt.Errorf("PK95_TRUSTED_PROXIES: %w", err)
 	}
 	if cfg.PublicDemo {
 		if u, err := url.Parse(cfg.DemoMonitoringURL); err != nil || (cfg.DemoMonitoringURL != "" && ((u.Scheme != "https" && u.Scheme != "http") || u.Host == "")) {
-			return fmt.Errorf("PK95_DEMO_MONITORING_URL: %q is not an http(s) address", cfg.DemoMonitoringURL)
+			return false, fmt.Errorf("PK95_DEMO_MONITORING_URL: %q is not an http(s) address", cfg.DemoMonitoringURL)
 		}
 		dir, err := os.MkdirTemp("", "pk95zentrale-demo-")
 		if err != nil {
-			return fmt.Errorf("demo: %w", err)
+			return false, fmt.Errorf("demo: %w", err)
 		}
 		defer os.RemoveAll(dir)
 		cfg.DataDir, cfg.PublicURL, cfg.Name, cfg.Demo, cfg.NoTLS = dir, "", "", true, true
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
-		return err
+		return false, err
 	}
-	st, err := store.Open(filepath.Join(cfg.DataDir, "pk95zentrale.db"))
+	restored, err := backup.Apply(cfg.DataDir)
 	if err != nil {
-		return err
+		return false, fmt.Errorf("restore: %w", err)
+	}
+	st, err := store.Open(filepath.Join(cfg.DataDir, backup.DBFile))
+	if err != nil {
+		return false, err
 	}
 	defer st.Close()
 	c, err := core.New(st, core.Options{Version: cfg.Version, DataDir: cfg.DataDir, PublicURL: cfg.PublicURL, Name: cfg.Name, Demo: cfg.Demo, PublicDemo: cfg.PublicDemo})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if cfg.PublicDemo {
 		err = api.CreateDemoUser(st)
@@ -73,15 +89,25 @@ func Run(ctx context.Context, cfg Config) error {
 		err = ensureSetupCode(st, cfg.DataDir)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	opt := api.Options{Secure: !cfg.NoTLS, TrustedProxies: proxies, DemoMonitoringURL: cfg.DemoMonitoringURL}
+	if restored != nil {
+		c.Restored(*restored)
+	}
+
+	again := make(chan struct{}, 1)
+	opt := api.Options{Secure: !cfg.NoTLS, TrustedProxies: proxies, DemoMonitoringURL: cfg.DemoMonitoringURL, Restart: func() {
+		select {
+		case again <- struct{}{}:
+		default:
+		}
+	}}
 	var tlsCfg *tls.Config
 	if !cfg.NoTLS {
 		cert, err := loadOrCreateCert(cfg.DataDir, publicHost(cfg.PublicURL))
 		if err != nil {
-			return fmt.Errorf("certificate: %w", err)
+			return false, fmt.Errorf("certificate: %w", err)
 		}
 		info := certInfo(cert)
 		opt.Fingerprint, opt.PubKeyPin, opt.Trusted = info.fingerprint, info.pin, info.trusted
@@ -93,7 +119,7 @@ func Run(ctx context.Context, cfg Config) error {
 	defer cancelRun()
 	if cfg.Demo {
 		if err := c.StartDemo(runCtx); err != nil {
-			return fmt.Errorf("demo: %w", err)
+			return false, fmt.Errorf("demo: %w", err)
 		}
 	}
 	coreDone := make(chan struct{})
@@ -129,6 +155,8 @@ func Run(ctx context.Context, cfg Config) error {
 	var runErr error
 	select {
 	case <-ctx.Done():
+	case <-again:
+		restart = true
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
 			runErr = err
@@ -136,7 +164,9 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil && runErr == nil {
+	if err := srv.Shutdown(sctx); err != nil && restart {
+		srv.Close() // a download must not hold up the restart
+	} else if err != nil && runErr == nil {
 		runErr = err
 	}
 	cancelRun()
@@ -145,7 +175,7 @@ func Run(ctx context.Context, cfg Config) error {
 	case <-time.After(15 * time.Second):
 		log.Printf("core did not stop within 15 s")
 	}
-	return runErr
+	return restart, runErr
 }
 
 // ensureSetupCode writes a one-time code while no account exists and logs it.

@@ -67,10 +67,13 @@ type Settings struct {
 	Alerts  AlertSettings   `json:"alerts"`
 	// Thresholds for all customers (see thresholds.go).
 	Thresholds []model.Threshold `json:"thresholds"`
+	Sessions   SessionSettings   `json:"sessions"`
+	Heartbeat  HeartbeatSettings `json:"heartbeat"`
 }
 
 func defaultSettings() Settings {
-	return Settings{General: GeneralSettings{RetentionDays: 90}, Notify: notify.Defaults(), Alerts: AlertSettings{Offline: true}, Thresholds: []model.Threshold{}}
+	return Settings{General: GeneralSettings{RetentionDays: 90}, Notify: notify.Defaults(), Alerts: AlertSettings{Offline: true}, Thresholds: []model.Threshold{},
+		Sessions: SessionSettings{IdleMinutes: 60, MaxHours: 12}, Heartbeat: HeartbeatSettings{Interval: 1}}
 }
 
 // Core is the engine.
@@ -107,7 +110,14 @@ type Core struct {
 	sent       map[string]chan struct{} // by instance: closed when its latest message is delivered (sentMu)
 	notifyFail atomic.Bool
 	pullWG     sync.WaitGroup
-	lastPrune  time.Time
+
+	running   sync.WaitGroup // backup and heartbeat in the background
+	bak       serverBackupState
+	beatMu    sync.Mutex // guards beat
+	beat      heartbeat
+	beatNext  time.Time   // Run goroutine only
+	beatReset atomic.Bool // send with the next tick
+	lastPrune time.Time
 }
 
 // New loads settings, instances and their last status.
@@ -174,15 +184,21 @@ func (c *Core) numberInstances(list []model.Instance) error {
 func (c *Core) Run(ctx context.Context) {
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
-	c.Tick(ctx)
+	tick := func() {
+		c.Tick(ctx)
+		c.heartbeatTick(ctx)
+		c.serverBackupTick(ctx)
+	}
+	tick()
 	for {
 		select {
 		case <-ctx.Done():
 			c.pullWG.Wait()
+			c.running.Wait()
 			c.notifyWG.Wait()
 			return
 		case <-t.C:
-			c.Tick(ctx)
+			tick()
 		}
 	}
 }
@@ -223,6 +239,9 @@ func (c *Core) Tick(ctx context.Context) {
 		days := c.Settings().General.RetentionDays
 		if err := c.St.Prune(time.Duration(days) * 24 * time.Hour); err != nil {
 			log.Printf("prune: %v", err)
+		}
+		if err := c.St.PruneSessions(c.SessionLimits()); err != nil {
+			log.Printf("prune sessions: %v", err)
 		}
 	}
 }
@@ -313,6 +332,18 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 		s.Thresholds = []model.Threshold{}
 	}
 	validateThresholds(s.Thresholds, errs)
+	validateSessions(s.Sessions, errs)
+	hb := &s.Heartbeat
+	hb.URL = strings.TrimSpace(hb.URL)
+	if hb.Interval == 0 {
+		hb.Interval = 1
+	}
+	if hb.Interval < 1 || hb.Interval > maxHeartbeat {
+		errs["heartbeat.interval"] = fmt.Sprintf("Abstand zwischen 1 und %d Minuten.", maxHeartbeat)
+	}
+	if (hb.Enabled || hb.URL != "") && !validHTTPURL(hb.URL) {
+		errs["heartbeat.url"] = "Adresse mit http:// oder https:// angeben."
+	}
 
 	n := &s.Notify
 	if n.MinSeverity == "" {
@@ -368,12 +399,24 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	if len(errs) > 0 {
 		return errs, nil
 	}
+	if s.Sessions != old.Sessions {
+		// what ended under the old limits must not come back under longer ones
+		if err := c.St.PruneSessions(old.Sessions.limits()); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.St.SetSetting("settings", s); err != nil {
 		return nil, err
 	}
 	c.smu.Lock()
 	c.settings = s
 	c.smu.Unlock()
+	if s.Heartbeat != old.Heartbeat {
+		c.beatMu.Lock()
+		c.beat = heartbeat{}
+		c.beatMu.Unlock()
+		c.beatReset.Store(true)
+	}
 	return nil, nil
 }
 

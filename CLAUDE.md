@@ -10,10 +10,13 @@ embedded vanilla-JS SPA in the PK95 Core design. Overview of features and env: `
 - Packages: `internal/store` (SQLite: settings, instances as objects, statuses with last summary, history =
   state transitions, alerts mirror, events, users/sessions), `internal/core` (`core.go`: settings, instances,
   state, events/notifications; `ingest.go`: push/pull ingest, TLS pinning, views, timeline; `boards.go`: dashboards;
-  `anon.go`: anonymous names; `thresholds.go`: central thresholds, handed over in the answer to a push; `demo.go`),
-  `internal/api` (`api.go`: server, auth, push endpoint, static; `handlers.go`: UI API), `internal/app`.
+  `anon.go`: anonymous names; `thresholds.go`: central thresholds, handed over in the answer to a push; `demo.go`,
+  `serverbackup.go`, `heartbeat.go`, `sessions.go`), `internal/backup` (backup files of the Zentrale, encryption, restore),
+  `internal/api` (`api.go`: server, auth, push endpoint, static; `handlers.go`: UI API; `users.go`: accounts and roles;
+  `totp.go`, `passkeys.go`, `serverbackup.go`), `internal/app` (restarts in the process after a restore; `reset-password`).
 - Copied from PK95 Monitoring, keep in sync: `internal/notify`, `internal/app/cert.go`,
-  `internal/api/password.go`, `web/style.css` (Zentrale additions at the end), the first part of `web/app.js`
+  `internal/api/password.go`, `internal/backup`, and in `internal/{api,core,store}` the files for
+  users, totp, passkeys, sessions, quota, serverbackup and heartbeat (with their tests), `web/style.css` (Zentrale additions at the end), the first part of `web/app.js`
   (icons, helpers, API, toasts, dialogs, forms – up to the "PK95 Monitoring Zentrale" banner).
 - The UI calls an instance "Kunde". Dashboards, TV screens and thresholds are in `web/boards.js`.
 - Anonymous dashboards are made anonymous on the server (`core/anon.go`), never in the browser: new tile data must go
@@ -24,3 +27,6 @@ embedded vanilla-JS SPA in the PK95 Core design. Overview of features and env: `
 - Mutating UI requests need the header `X-PK95: 1` (CSRF guard); `web/app.js` sets it in `api()`.
 - Instance states: ok, warn, crit, unknown (from the container), offline (silent for 3 intervals, ≥ 5 min., or
   pull failed), new, plus effective maintenance/disabled (`core.EffectiveState`). History stores transitions only.
+- Every new route of the UI needs an administrator unless `routeRole` (`internal/api/users.go`) says otherwise. The UI only
+  hides what the server refuses: `data-op` (operator and up) and `data-adm` (administrator) on buttons, `role` in `NAV`.
+- Schema changes: add a migration in `internal/store/store.go`; the old database is kept as `pk95zentrale.db.bak`.

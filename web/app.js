@@ -33,7 +33,8 @@ const ICONS = {
 "back": "M15 19l-7-7 7-7",
 "lock": "M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z",
 "logout": "M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75",
-"user": "M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.5 20.25a7.5 7.5 0 0115 0",
+"users": "M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z",
+  "user": "M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.5 20.25a7.5 7.5 0 0115 0",
 "sparkles": "M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z",
 "list": "M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z",
 "link": "M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244",
@@ -191,14 +192,15 @@ const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || "")
 
 // ---------- API ----------
 async function api(method, path, body) {
-  const opt = { method, headers: { "X-PK95": "1" }, credentials: "same-origin" };
+  const opt = { method, headers: { "X-PK95": "1", ...(personActive() ? { "X-PK95-Active": "1" } : {}) }, credentials: "same-origin" };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let res;
   try { res = await fetch(path, opt); } catch (e) { throw Object.assign(new Error("Server nicht erreichbar."), { network: true }); }
   let data = {};
   try { data = await res.json(); } catch (e) { /* empty */ }
   if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/setup") && !path.startsWith("/api/account")) {
-    state.user = null; render(); throw new Error(data.error || "Bitte anmelden.");
+    if (state.user) sessionEnded();
+    throw new Error(data.error || "Bitte anmelden.");
   }
   if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
   return data;
@@ -207,6 +209,67 @@ const GET = (p) => api("GET", p);
 const POST = (p, b) => api("POST", p, b ?? {});
 const PUT = (p, b) => api("PUT", p, b ?? {});
 const DEL = (p) => api("DELETE", p);
+
+// ---------- end of a sign-in (as in PK95 ProxBackup) ----------
+// A sign-in ends after a time without use and at the latest after a maximum duration (settings,
+// "Abmeldung"). The pages refresh themselves; only requests shortly after a click, key or scroll
+// of the person carry X-PK95-Active and count as use.
+let lastInput = Date.now();
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+function personActive() { return Date.now() - lastInput < 60000; }
+const SESSION_WARN = 120; // s before the end
+let sessionDlg = null, maxWarned = false;
+function sessionEnded() {
+  state.user = null; state.expired = true;
+  qsa("dialog[open]").forEach((d) => d.close());
+  render();
+}
+function signedIn(r, name) {
+  state.user = r.user || name; state.role = r.role; state.expired = maxWarned = false;
+  app.innerHTML = "";
+  render();
+}
+async function signOut() {
+  state.user = null; state.ov = null; // first: a check running meanwhile must not call it expired
+  await POST("/api/logout").catch(() => {});
+  render();
+}
+async function checkSession() {
+  if (!state.user) return;
+  let s;
+  try { s = await GET("/api/session"); } catch (e) { return; } // server away: the next round asks again
+  if (!state.user) return;
+  if (!s.user) return sessionEnded();
+  const ss = s.session;
+  if (ss.left > SESSION_WARN) { if (sessionDlg) sessionDlg.close(); }
+  else if (!ss.max || !maxWarned) sessionWarning(ss);
+}
+setInterval(checkSession, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkSession(); }); // e.g. the computer wakes up
+function sessionWarning(ss) {
+  const end = Date.now() + ss.left * 1000;
+  if (sessionDlg) { sessionDlg.dataset.end = end; return; }
+  if (ss.max) maxWarned = true;
+  const idle = ss.idle_minutes;
+  const why = ss.max ? "Eine Anmeldung gilt nur begrenzt lange." : `Nach ${sessionTime(idle).replace(/^1 Stunde$/, "einer Stunde")} ohne Benutzung endet die Anmeldung.`;
+  const d = sessionDlg = openDialog(`<div class="dlg-head"><span class="dlg-ic">${icon("clock")}</span>
+      <div class="grow"><div class="dlg-title">${ss.max ? "Anmeldung endet bald" : "Abmeldung wegen Inaktivität"}</div><p class="dlg-text">${why} Abmeldung in <b class="mono" data-left></b>.</p></div></div>
+    <div class="dlg-foot" style="margin-top:20px"><button class="btn gray" type="button" data-out>Jetzt abmelden</button><button class="btn" type="button" data-stay autofocus>${ss.max ? "Verstanden" : "Angemeldet bleiben"}</button></div>`);
+  d.dataset.end = end;
+  const out = qs("[data-left]", d);
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((Number(d.dataset.end) - Date.now()) / 1000));
+    out.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    if (left === 0) { clearInterval(timer); setTimeout(checkSession, 1000); }
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+  // closing it in any way is a click or key of the person: the check renews the sign-in
+  d.addEventListener("close", () => { clearInterval(timer); sessionDlg = null; checkSession(); });
+  qs("[data-stay]", d).onclick = () => d.close();
+  qs("[data-out]", d).onclick = () => { signOut(); d.close(); };
+}
+const sessionTime = (min) => min < 60 ? `${min} Minuten` : min === 60 ? "1 Stunde" : min < 1440 || min % 1440 ? `${fmtNum(min / 60, 1)} Stunden` : min === 1440 ? "1 Tag" : `${min / 1440} Tage`;
 
 // ---------- toasts ----------
 function toast(text, kind = "ok") {
@@ -426,9 +489,23 @@ const monUrl = (url) => (state.pub ? state.pub.monitoring_url : url) || "";
 const containerLink = (to, path, html, cls = "", url = monUrl(to)) => (url ? `<a class="${cls}" href="${esc(url.replace(/\/+$/, "") + (state.pub ? "/" : path || "/"))}" target="_blank" rel="noopener noreferrer">${html}</a>` : cls ? `<span class="${cls}">${html}</span>` : html);
 
 // ---------- state, router ----------
-const state = { user: null, setup: false, version: "", name: "", demo: false, pub: null, ov: null, ovAt: 0 };
+const state = { user: null, role: "", setup: false, passkeys: false, expired: false, version: "", name: "", demo: false, pub: null, ov: null, ovAt: 0 };
 let pageTimer = null;
 let pageToken = 0;
+
+// ---------- roles ----------
+// The server decides what an account may do (routeRole in internal/api/users.go). Here the UI only
+// leaves out what would be refused: pages by "role" in NAV, buttons by their selectors in
+// style.css ("roles"), which go by the role on <body>.
+const ROLE_NAMES = { admin: "Administrator", operator: "Bediener", viewer: "Nur lesen" };
+const ROLE_RANK = { viewer: 1, operator: 2, admin: 3 };
+const ROLE_HELP = {
+  admin: "Darf alles: Kunden, Schwellwerte, Fernseher, Einstellungen, Sicherungen und Benutzer.",
+  operator: "Für den Alltag: Wartung setzen, jetzt abrufen und Dashboards bauen. Keine Kunden anlegen, keine Einstellungen.",
+  viewer: "Sieht Kunden, Geräte, Alarme und Dashboards, ändert nichts.",
+};
+const can = (role) => (ROLE_RANK[state.role] || 0) >= ROLE_RANK[role];
+const roleOptions = () => Object.keys(ROLE_HELP).map((k) => [k, ROLE_NAMES[k], ROLE_HELP[k]]);
 
 const NAV = [
   { path: "/", label: "Übersicht", icon: "home" },
@@ -438,7 +515,7 @@ const NAV = [
   { path: "/alerts", label: "Alarme", icon: "bell" },
   { path: "/events", label: "Ereignisse", icon: "list" },
   { path: "/dashboards", label: "Dashboards", icon: "chart" },
-  { path: "/screens", label: "Fernseher", icon: "desktop" },
+  { path: "/screens", label: "Fernseher", icon: "desktop", role: "admin" },
   { head: "Einrichtung" },
   { path: "/thresholds", label: "Schwellwerte", icon: "pulse" },
   { path: "/settings", label: "Einstellungen", icon: "cog" },
@@ -472,6 +549,8 @@ const themeIcon = () => icon(isDark() ? "sun" : "moon");
 
 function shell() {
   const cur = location.pathname;
+  const nav = NAV.filter((n) => !n.role || can(n.role)).map((n) => (n.path === "/settings" && !can("admin") ? { ...n, label: "Mein Konto", icon: "user" } : n));
+  document.body.dataset.role = state.role;
   document.body.classList.toggle("collapsed", lsGet("pk95zen-menu") === "collapsed");
   app.innerHTML = `
     <nav class="topbar">
@@ -485,14 +564,14 @@ function shell() {
       <div class="right">
         <a class="bar-btn alert-ind" href="/alerts" data-go data-alert-ind title="Aktive Alarme" aria-label="Aktive Alarme">${icon("bell")}<span class="alert-count" hidden></span></a>
         <button class="bar-btn" type="button" data-theme-icon title="Zwischen hellem und dunklem Erscheinungsbild wechseln" aria-label="Erscheinungsbild wechseln">${themeIcon()}</button>
-        <span class="user-chip"><span class="avatar">${esc((state.user || "?").slice(0, 2))}</span><span class="uname">${esc(state.user)}</span></span>
+        <span class="user-chip"><span class="avatar">${esc((state.user || "?").slice(0, 2))}</span><span class="uname"${can("admin") ? "" : ` title="Rolle: ${esc(ROLE_NAMES[state.role] || state.role)}"`}>${esc(state.user)}</span></span>
         <button class="bar-btn" type="button" data-logout title="Abmelden" aria-label="Abmelden">${icon("logout")}</button>
       </div>
     </nav>
     <div class="scrim" data-scrim></div>
     <aside class="sidebar" aria-label="Seitenleiste">
       <ul class="nav-list">
-        ${NAV.map((n) => n.head ? `<li class="nav-head">${esc(n.head)}</li>` :
+        ${nav.map((n) => n.head ? `<li class="nav-head">${esc(n.head)}</li>` :
           `<li><a class="nav-link" href="${n.path}" data-go ${cur === n.path || (n.path !== "/" && cur.startsWith(n.path)) ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${esc(n.label)}</span></a></li>`).join("")}
       </ul>
       <a href="/settings" data-go class="side-foot" style="text-decoration:none">PK95 Zentrale v${esc(state.version)}</a>
@@ -506,7 +585,7 @@ function shell() {
     lsSet("pk95zen-menu", c ? "collapsed" : "open");
   };
   qs("[data-theme-icon]").onclick = setTheme;
-  qs("[data-logout]").onclick = async () => { await POST("/api/logout").catch(() => {}); state.user = null; state.ov = null; render(); };
+  qs("[data-logout]").onclick = signOut;
   drawAlertInd();
   pollOverview();
 }
@@ -564,6 +643,10 @@ function route(p) {
   return PAGES["/"];
 }
 
+function noAccess(el, title, role) {
+  el.innerHTML = pageHead(title) + empty("Dafür fehlen dir die Rechte", `Nötig ist die Rolle „${ROLE_NAMES[role]}“.`, `<a class="btn" href="/" data-go>Zur Übersicht</a>`, "shield");
+}
+
 async function render() {
   if (location.pathname === "/screen") return screenPage(); // a TV, without an account (boards.js)
   clearTimeout(pageTimer);
@@ -571,7 +654,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.version = s.version || ""; state.user = s.user || null; state.demo = !!s.demo; state.pub = s.public_demo || null;
+      state.setup = s.setup; state.version = s.version || ""; state.user = s.user || null; state.role = s.role || ""; state.passkeys = !!s.passkeys; state.demo = !!s.demo; state.pub = s.public_demo || null;
       setName(s.name);
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
@@ -592,6 +675,8 @@ async function render() {
   }
   const el = qs("#page");
   const token = pageToken;
+  const here = NAV.find((n) => n.role && location.pathname.startsWith(n.path));
+  if (here && !can(here.role)) return noAccess(el, here.label, here.role);
   try { await route(location.pathname)(el, token); }
   catch (e) { if (token === pageToken) el.innerHTML = pageHead("Fehler") + callout("red", "Die Seite konnte nicht geladen werden", esc(e.message)); }
 }
@@ -607,6 +692,45 @@ function every(ms, token, fn) {
   pageTimer = setTimeout(tick, ms);
 }
 
+// ---------- passkeys (WebAuthn) ----------
+// passkeyProblem explains why passkeys cannot work on this address or in this browser ("" = they can).
+function passkeyProblem() {
+  const h = location.hostname;
+  if (/^[\d.]+$/.test(h) || h.startsWith("[")) return `Passkeys brauchen einen Hostnamen. Diese Seite ist über eine IP-Adresse geöffnet (${h}); rufe sie über ihren Namen auf, z. B. https://zentrale.example.de.`;
+  if (!window.isSecureContext) return "Passkeys funktionieren nur über HTTPS. Diese Seite ist über HTTP geöffnet.";
+  if (!window.PublicKeyCredential || !navigator.credentials) return "Dieser Browser unterstützt keine Passkeys.";
+  return "";
+}
+// The API carries binary values as base64url. (PublicKeyCredential.toJSON and parse…FromJSON do the
+// same, but are missing in older browsers and broken by some password managers.)
+const b64uEnc = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64uDec = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const credList = (list) => (list || []).map((c) => ({ ...c, id: b64uDec(c.id) }));
+const credBase = (c, response) => ({ id: c.id, rawId: b64uEnc(c.rawId), type: c.type, clientExtensionResults: {}, response });
+async function passkeyCreate(o) {
+  const c = await navigator.credentials.create({ publicKey: { ...o, challenge: b64uDec(o.challenge), user: { ...o.user, id: b64uDec(o.user.id) }, excludeCredentials: credList(o.excludeCredentials) } }).catch(passkeyFail);
+  const r = c.response;
+  return credBase(c, { clientDataJSON: b64uEnc(r.clientDataJSON), attestationObject: b64uEnc(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] });
+}
+async function passkeyGet(o) {
+  const c = await navigator.credentials.get({ publicKey: { ...o, challenge: b64uDec(o.challenge), allowCredentials: credList(o.allowCredentials) } }).catch(passkeyFail);
+  const r = c.response;
+  return credBase(c, { clientDataJSON: b64uEnc(r.clientDataJSON), authenticatorData: b64uEnc(r.authenticatorData), signature: b64uEnc(r.signature), userHandle: r.userHandle ? b64uEnc(r.userHandle) : "" });
+}
+// passkeyFail turns the browser's error into a German one.
+function passkeyFail(e) {
+  if (/certificate/i.test(e.message || "")) throw new Error("Der Browser vertraut dem Zertifikat dieser Seite nicht und lässt deshalb keine Passkeys zu.");
+  throw new Error({
+    NotAllowedError: "Abgebrochen, oder es wurde kein passender Passkey gefunden.",
+    AbortError: "Abgebrochen.",
+    InvalidStateError: "Auf diesem Gerät oder in diesem Passwortmanager gibt es schon einen Passkey für dieses Konto.",
+    SecurityError: "Der Browser lässt Passkeys für diese Adresse nicht zu.",
+    NotSupportedError: "Dieses Gerät unterstützt keine passenden Passkeys.",
+  }[e.name] || `Der Browser meldet einen Fehler: ${e.message || e.name}`);
+}
+// deviceName suggests a name for a new passkey.
+const deviceName = () => ([[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows-PC"], [/Mac/, "Mac"], [/Linux/, "Linux-PC"]].find(([re]) => re.test(navigator.userAgent)) || [0, ""])[1];
+
 // ---------- login & setup ----------
 // The drawing next to the card (from 1024 px on, the theme shows one of the two). Both files are
 // copied unchanged from the UI kit of PK95 Core (ui-kit/dist/plans).
@@ -620,21 +744,72 @@ function sheet(title, body, foot) {
 }
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
-      ${state.pub ? `<p class="demo-login">Demo-Modus: Benutzer <b>${esc(state.pub.user)}</b>, Passwort <b>${esc(state.pub.password)}</b></p>` : ""}
+      ${state.expired ? callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Nach dem Anmelden geht es auf dieser Seite weiter.") : ""}
       <div class="form-error" hidden></div>
+      ${state.pub ? `<p class="demo-login">Demo-Modus: Benutzer <b>${esc(state.pub.user)}</b>, Passwort <b>${esc(state.pub.password)}</b></p>` : ""}
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
-      <button class="btn block" type="submit">Anmelden</button></form>`, "Das PK95 Monitoring aller deiner Kunden an einem Ort.");
+      <button class="btn block" type="submit">Anmelden</button>${passkeyLogin()}
+      ${state.pub ? "" : `<details class="forgot"><summary>Passwort vergessen?</summary>
+        <p>Ein Administrator setzt dir unter <b>Einstellungen → Benutzer</b> ein neues.</p>
+        <p>Kommt kein Administrator mehr hinein, hilft dieser Befehl auf dem Docker-Host. Er zeigt ein neues Passwort an:</p>
+        <code class="mono">docker exec &lt;Container&gt; pk95zentrale reset-password &lt;Benutzername&gt;</code></details>`}</form>`, "Das PK95 Monitoring aller deiner Kunden an einem Ort.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form");
   qs("input", form).focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/login", v); state.user = r.user || v.username; app.innerHTML = ""; render(); }
+    try { const r = await POST("/api/login", v); if (r.totp) totpLogin(r.ticket, v.username); else signedIn(r, v.username); }
     catch (err) { showErrors(form, err); }
   };
+  const pk = qs("[data-passkey]", form);
+  if (pk) pk.onclick = async () => {
+    pk.disabled = true;
+    showErrors(form, null);
+    try {
+      const b = await POST("/api/login/passkey/begin");
+      const r = await POST("/api/login/passkey", { id: b.id, credential: await passkeyGet(b.options) });
+      signedIn(r.user);
+    } catch (err) { showErrors(form, err); }
+    finally { pk.disabled = false; }
+  };
 }
+// totpLogin is the second step of a password sign-in with two-factor sign-in: the code from the
+// app or a recovery code. A ticket that ran out goes back to the password.
+function totpLogin(ticket, name) {
+  app.innerHTML = sheet("Anmeldung", `<form novalidate>
+      <p class="muted" style="font-size:14px;margin-top:0">Gib den Code aus deiner Authenticator-App ein.</p>
+      <div class="form-error" hidden></div>
+      ${field({ name: "code", label: "Code", mono: true, autocomplete: "one-time-code", placeholder: "123456", hint: "Telefon nicht zur Hand? Dann einen deiner Wiederherstellungscodes." })}
+      <button class="btn block" type="submit">Anmelden</button>
+      <button class="btn gray block" type="button" data-back>Zurück</button></form>`);
+  qs("[data-theme-icon]").onclick = setTheme;
+  const form = qs("form");
+  qs("input", form).focus();
+  qs("[data-back]", form).onclick = () => loginPage();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = qs('button[type="submit"]', form);
+    btn.disabled = true;
+    try {
+      const r = await POST("/api/login/totp", { ticket, code: formValues(form).code });
+      signedIn(r, name);
+      if (r.recovery_left !== undefined) toast(`Mit einem Wiederherstellungscode angemeldet, noch ${r.recovery_left} übrig. Neue gibt es unter „Konto“.`, r.recovery_left <= 3 ? "error" : "ok");
+    } catch (err) {
+      if (err.status === 401) { loginPage(); showErrors(qs("form"), err); } else showErrors(form, err);
+    } finally { btn.disabled = false; }
+  };
+}
+// passkeyLogin is the passkey part of the login page: nothing while no passkey exists, the reason
+// instead of the button where the browser cannot use them.
+function passkeyLogin() {
+  if (!state.passkeys) return "";
+  const problem = passkeyProblem();
+  return problem ? `<p class="hint sheet-hint">${esc(problem)}</p>`
+    : `<div class="sheet-or"><span>oder</span></div><button class="btn gray block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button>`;
+}
+
 function setupPage() {
   app.innerHTML = sheet("Ersteinrichtung", `<form novalidate>
       <p class="muted" style="font-size:14px">Willkommen! Den <b>Einrichtungscode</b> findest du im Protokoll des Containers: <code>docker logs &lt;container&gt;</code> (bei Docker Compose: <code>docker compose logs</code>).</p>
@@ -642,15 +817,39 @@ function setupPage() {
       ${field({ name: "code", label: "Einrichtungscode", placeholder: "ABCD-EFGH", mono: true })}
       ${field({ name: "username", label: "Benutzername für dich", value: "admin", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", hint: "Mindestens 10 Zeichen.", autocomplete: "new-password" })}
-      <button class="btn block" type="submit">Konto anlegen und starten</button></form>`, "Danach trägst du deine Kunden mit ihren PK95-Monitoring-Containern ein.");
+      <button class="btn block" type="submit">Konto anlegen und starten</button>
+      <div class="sheet-or"><span>oder</span></div><button class="btn gray block" type="button" data-restore>${icon("refresh")} Sicherung wiederherstellen</button></form>`, "Danach trägst du deine Kunden mit ihren PK95-Monitoring-Containern ein.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form");
   qs("input", form).focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/setup", v); state.user = r.user || v.username; state.setup = false; app.innerHTML = ""; history.replaceState({}, "", "/"); render(); }
+    try { const r = await POST("/api/setup", v); state.setup = false; history.replaceState({}, "", "/"); signedIn(r, v.username); }
     catch (err) { showErrors(form, err); }
+  };
+  qs("[data-restore]", form).onclick = () => setupRestore(formValues(form).code);
+}
+
+// setupRestore puts a backup into a new installation, with its accounts and its certificate.
+function setupRestore(code) {
+  app.innerHTML = sheet("Sicherung wiederherstellen", `<form novalidate>
+      <p class="muted" style="font-size:14px">Spielt eine Sicherung samt Benutzern und Zertifikat in diese neue Installation ein. Danach meldest du dich mit deinem bisherigen Konto an.</p>
+      <div class="form-error" hidden></div>
+      ${field({ name: "code", label: "Einrichtungscode", placeholder: "ABCD-EFGH", mono: true, value: code })}
+      ${field({ name: "file", label: "Sicherungsdatei", type: "file" })}
+      ${field({ name: "file_password", label: "Passwort der Datei", type: "password", hint: "Leer lassen, wenn die Datei direkt aus dem Ordner backups stammt." })}
+      <button class="btn block" type="submit">Wiederherstellen</button>
+      <button class="btn gray block" type="button" data-back>Zurück</button></form>`);
+  qs("[data-theme-icon]").onclick = setTheme;
+  const form = qs("form");
+  qs("[data-back]", form).onclick = () => setupPage();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = qs('button[type="submit"]', form), v = formValues(form);
+    btn.disabled = true;
+    try { await restoreCall(() => uploadForm("/api/setup/restore", { code: v.code, file_password: v.file_password }, qs('[name="file"]', form).files[0])); }
+    catch (err) { btn.disabled = false; showErrors(form, err); }
   };
 }
 
@@ -726,11 +925,11 @@ PAGES["/"] = async (el, token) => {
     const r = fresh || Date.now() - state.ovAt > 5000 || !state.ov ? await loadOverview() : state.ov;
     if (token !== pageToken) return;
     const list = r.instances || [], alerts = r.alerts || [], c = r.counts || {}, dv = r.devices || {};
-    const head = (sub) => pageHead("Übersicht", sub, `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button><button class="btn" type="button" data-add>${icon("plus")} Kunden hinzufügen</button>`);
+    const head = (sub) => pageHead("Übersicht", sub, `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button><button class="btn" type="button" data-add data-adm>${icon("plus")} Kunden hinzufügen</button>`);
     if (!list.length) {
       el.innerHTML = `<div class="dash">` + head("Noch kein Kunde eingetragen.") +
         empty("Noch keine Kunden", "Jeder Kunde hat seinen eigenen PK95-Monitoring-Container. Trag sie hier ein: Die Zentrale zeigt dann alle Kunden, Geräte und Alarme zusammen und meldet, wenn ein Container schweigt.",
-          `<div class="flex" style="justify-content:center;margin-top:8px"><button class="btn" type="button" data-add2>${icon("plus")} Kunden hinzufügen</button></div>`, "apps") +
+          `<div class="flex" style="justify-content:center;margin-top:8px"><button class="btn" type="button" data-add2 data-adm>${icon("plus")} Kunden hinzufügen</button></div>`, "apps") +
         `<div class="panel"><div class="panel-head"><div class="panel-title">So kommen die Daten an</div></div><ol class="steps">
           <li><span><b>Push (empfohlen)</b> – der Container schickt seine Zusammenfassung selbst, auch hinter einer Firewall beim Kunden. Kunden hier anlegen, dann im Container unter <i>Einstellungen → Schnittstellen → Zentrale</i> die angezeigte URL und den Token eintragen.</span></li>
           <li><span><b>Abruf</b> – die Zentrale holt die Zusammenfassung über die API des Containers. Im Container unter <i>Einstellungen → Schnittstellen</i> einen API-Token erstellen und hier mit der Adresse eintragen. Bei Abruf zeigt die Zentrale auch die einzelnen Checks eines Geräts.</span></li>
@@ -804,7 +1003,7 @@ PAGES["/instances"] = async (el, token) => {
     const list = rows.filter((x) => stateMatch(f.state, x.state) && (!f.group || (f.group === "-" ? !x.group : x.group === f.group || x.group.startsWith(f.group + "/")))
       && (!q || [x.name, x.remote, x.group, x.url].some((v) => String(v || "").toLowerCase().includes(q)))).sort(byIState);
     qs("[data-gsel]", el).innerHTML = `<option value="">Alle Ordner</option><option value="-" ${f.group === "-" ? "selected" : ""}>Ohne Ordner</option>${groups.map((g) => `<option ${g === f.group ? "selected" : ""}>${esc(g)}</option>`).join("")}`;
-    qs("[data-list]", el).innerHTML = !rows.length ? empty("Noch keine Kunden", "Trag deinen ersten Kunden mit seinem PK95-Monitoring-Container ein.", `<div style="margin-top:8px"><button class="btn" type="button" data-add2>${icon("plus")} Kunden hinzufügen</button></div>`, "apps")
+    qs("[data-list]", el).innerHTML = !rows.length ? empty("Noch keine Kunden", "Trag deinen ersten Kunden mit seinem PK95-Monitoring-Container ein.", `<div style="margin-top:8px"><button class="btn" type="button" data-add2 data-adm>${icon("plus")} Kunden hinzufügen</button></div>`, "apps")
       : !list.length ? empty("Keine Treffer", "Filter ändern oder zurücksetzen.", "", "search")
       : `<div class="panel flush"><div class="table-wrap"><table class="resp inst-table"><thead><tr><th>Zustand</th><th>Kunde</th><th>Geräte</th><th>Alarme</th><th title="Anteil der Zeit, in der sich der Container gemeldet hat">Erreichbar 30 T.</th><th title="Neue Alarme der letzten 30 Tage">Alarme 30 T.</th><th>Verbindung</th><th>Letzte Daten</th></tr></thead><tbody>
         ${list.map((x) => `<tr class="row-link" data-href="${instHref(x.id)}">
@@ -824,7 +1023,7 @@ PAGES["/instances"] = async (el, token) => {
     history.replaceState({}, "", "/instances" + (qsp.toString() ? "?" + qsp : ""));
   };
   const load = async () => { const r = await GET("/api/instances?stats=1"); if (token !== pageToken) return; rows = r.instances || []; draw(); };
-  el.innerHTML = pageHead("Kunden", "Jeder Kunde hat seinen eigenen PK95-Monitoring-Container. Push: der Container meldet sich selbst. Abruf: die Zentrale fragt seine API ab.", `<button class="btn" type="button" data-add>${icon("plus")} Kunden hinzufügen</button>`) +
+  el.innerHTML = pageHead("Kunden", "Jeder Kunde hat seinen eigenen PK95-Monitoring-Container. Push: der Container meldet sich selbst. Abruf: die Zentrale fragt seine API ab.", `<button class="btn" type="button" data-add data-adm>${icon("plus")} Kunden hinzufügen</button>`) +
     `<div class="filters toolbar flex" style="margin:12px"><input type="search" data-q placeholder="Suchen …" aria-label="Suchen" value="${esc(f.q)}">
       <select data-ssel aria-label="Zustand">${IFILTERS.map(([v, l]) => `<option value="${v}" ${v === f.state ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select data-gsel aria-label="Ordner"></select></div><div data-list>${loadingPanel()}</div>`;
@@ -975,10 +1174,10 @@ PAGES["/instances/:id"] = async (el, token) => {
     const sum = st.summary || null;
     const actions = [
       monUrl(r.url) ? containerLink(r.url, "/", `${icon("external")} Monitoring öffnen`, "btn gray") : "",
-      inst.mode === "pull" ? `<button class="btn gray" type="button" data-pull>${icon("refresh")} Jetzt abrufen</button>` : "",
-      `<button class="btn gray" type="button" data-board title="Dashboard für diesen Kunden, auch für den Fernseher">${icon("desktop")} Dashboard</button>`,
-      `<button class="btn gray" type="button" data-maint>${icon("wrench")} Wartung</button>`,
-      `<button class="btn" type="button" data-edit>${icon("pencil")} Bearbeiten</button>`,
+      inst.mode === "pull" ? `<button class="btn gray" type="button" data-pull data-op>${icon("refresh")} Jetzt abrufen</button>` : "",
+      `<button class="btn gray" type="button" data-board data-op title="Dashboard für diesen Kunden, auch für den Fernseher">${icon("desktop")} Dashboard</button>`,
+      `<button class="btn gray" type="button" data-maint data-op>${icon("wrench")} Wartung</button>`,
+      `<button class="btn" type="button" data-edit data-adm>${icon("pencil")} Bearbeiten</button>`,
     ].join("");
     const sub = [r.remote && r.remote !== r.name ? `Im Container: ${esc(r.remote)}` : "", r.group ? esc(r.group) : "",
       `${esc(MODE_LABELS[r.mode])} alle ${int(r.interval)} Min.`, r.last_seen ? `letzte Daten ${esc(fmtAgo(r.last_seen))}` : "noch keine Daten"].filter(Boolean).join(" · ");
@@ -1078,7 +1277,7 @@ PAGES["/instances/:id"] = async (el, token) => {
           <table class="kv mt"><tr><td>Token</td><td><span class="mono">${esc(inst.token_prefix || "")}…</span> <span class="muted small">(wird nur beim Erzeugen angezeigt)</span></td></tr>
             <tr><td>Intervall</td><td>alle ${int(inst.interval)} Min. – im Container gleich einstellen</td></tr>
             <tr><td>Absender zuletzt</td><td class="mono">${esc(st.remote_ip || "—")}</td></tr></table>
-          <div class="flex mt"><button class="btn gray" type="button" data-rotate>${icon("key")} Neuen Token erzeugen</button></div>`
+          <div class="flex mt"><button class="btn gray" type="button" data-rotate data-adm>${icon("key")} Neuen Token erzeugen</button></div>`
         : `<table class="kv"><tr><td>Adresse</td><td class="mono">${esc(inst.url)}</td></tr>
             <tr><td>API-Token</td><td>${inst.has_api_token ? "hinterlegt" : '<span class="cs-crit">fehlt</span>'}</td></tr>
             <tr><td>Zertifikat</td><td>${inst.fingerprint ? `<span class="mono small" style="overflow-wrap:anywhere">${esc(inst.fingerprint)}</span>` : inst.insecure ? '<span class="cs-crit">jedes akzeptiert</span>' : "muss gültig sein (System-CAs)"}</td></tr>
@@ -1096,7 +1295,7 @@ PAGES["/instances/:id"] = async (el, token) => {
           <tr><td>Angelegt</td><td>${esc(fmtTime(inst.created, true))}</td></tr>
           ${inst.notes ? `<tr><td>Notizen</td><td style="white-space:pre-wrap">${esc(inst.notes)}</td></tr>` : ""}
         </table>
-        <div class="flex mt"><button class="btn red" type="button" data-del>${icon("trash")} Kunden löschen</button></div></div></div>`;
+        <div class="flex mt"><button class="btn red" type="button" data-del data-adm>${icon("trash")} Kunden löschen</button></div></div></div>`;
     bindCopy(pane);
     const rb = qs("[data-rotate]", pane);
     if (rb) rb.onclick = async () => {
@@ -1240,12 +1439,315 @@ function formSubmit(form, fn, prefix) {
   };
 }
 
-const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"], ["account", "Konto", "user"]];
+function heartbeatState(h) {
+  const s = h.status || {};
+  if (!h.enabled) return "";
+  if (s.error) return callout("yellow", "Das letzte Lebenszeichen kam nicht an", esc(s.error));
+  return `<p class="muted small" style="margin:0">${s.last_ok ? `Zuletzt angekommen: ${esc(fmtTime(s.last_ok))}` : "Noch keines gesendet, seit der Server läuft."}</p>`;
+}
+
+// ---------- backups of the server (settings → Sicherung) ----------
+const BKINDS = { auto: ["Täglich", ""], manual: ["Von Hand", "blue"], restore: ["Vor Wiederherstellung", "amber"] };
+
+// uploadForm sends a form with a file; the fields go first, the server checks them before it
+// reads the file.
+async function uploadForm(path, fields, file) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+  if (file) fd.append("file", file);
+  let res;
+  try { res = await fetch(path, { method: "POST", headers: { "X-PK95": "1" }, credentials: "same-origin", body: fd }); }
+  catch (e) { throw Object.assign(new Error("Die Verbindung zum Server ist abgebrochen. Steht ein Reverse Proxy davor, lässt er so große Dateien vielleicht nicht durch."), { network: true }); }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 413 && !data.error) throw new Error("Der Reverse Proxy vor dem Server lässt so große Dateien nicht durch.");
+  if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
+  return data;
+}
+
+// restoring waits for the restart with the restored backup and opens the login page.
+function restoring() {
+  qsa("dialog[open]").forEach((d) => d.close());
+  state.user = null; pageToken++;
+  app.innerHTML = sheet("Wiederherstellung", `<p class="muted" style="font-size:14px"><span class="spinner"></span> Der Server startet mit der Sicherung neu. Danach meldest du dich mit dem Konto und Passwort aus der Sicherung an.</p>
+    <p class="hint" data-late hidden>Das dauert länger als üblich. Hat sich mit der Sicherung das Zertifikat geändert, muss der Browser ihm erst wieder vertrauen: <a href="/">Seite neu laden</a>.</p>`);
+  const ic = qs("[data-theme-icon]"); if (ic) ic.onclick = setTheme;
+  const began = Date.now();
+  const tick = async () => {
+    try { await GET("/api/session"); location.href = "/"; return; } catch (e) { /* restarting */ }
+    if (Date.now() - began > 20000) qs("[data-late]").hidden = false;
+    setTimeout(tick, 1500);
+  };
+  setTimeout(tick, 2500);
+}
+
+// restoreCall sends a restore and waits for the restart. After 502 and 504 the server goes on:
+// only the proxy in front of it gave up waiting.
+async function restoreCall(fn) {
+  try { await fn(); } catch (e) { if (e.status !== 502 && e.status !== 504) throw e; }
+  restoring();
+  return false;
+}
+
+async function backupPanel(box, alive) {
+  let info = await GET("/api/serverbackup"), timer = 0;
+  const pw = { name: "password", label: "Dein Passwort", type: "password", autocomplete: "current-password", hint: "Das Passwort, mit dem du dich anmeldest." };
+  const cert = { name: "cert", label: "Zertifikat aus der Sicherung übernehmen", type: "checkbox", value: true, wide: true, hint: "Container und Fernseher vertrauen vielleicht diesem Zertifikat. Nur abwählen, wenn du seitdem ein neueres eigenes Zertifikat hinterlegt hast." };
+  const warn = "Alle Daten und Einstellungen werden durch den Stand der Sicherung ersetzt, auch Benutzer und Passwörter. Der jetzige Stand wird vorher gesichert. Der Server startet neu, alle Anmeldungen enden.";
+  const draw = () => {
+    const i = info, files = i.files || [], sum = files.reduce((a, f) => a + f.size, 0);
+    box.innerHTML = `<div class="panel"><div class="panel-head"><div class="panel-title">Sicherung</div></div>
+      <p class="hint" style="margin:0 0 12px">Eine Sicherung enthält die ganze Datenbank (Kunden mit ihren Zugangsdaten, Schwellwerte, Dashboards, Einstellungen, Verlauf, Benutzer) und das Zertifikat.</p>
+      <table class="kv">
+        <tr><td>Täglich</td><td>${i.enabled ? `${pill("ein", "green", true)} <span class="muted small">nächstes Mal ${esc(fmtTime(i.next, true))}, die letzten ${esc(i.keep)} bleiben</span>` : pill("aus", "amber")}</td></tr>
+        <tr><td>Letzte Sicherung</td><td>${i.last ? esc(fmtTime(i.last, true)) : '<span class="muted">noch keine</span>'}</td></tr>
+        <tr><td>Belegter Platz</td><td>${esc(fmtBytes(sum))}</td></tr>
+      </table>
+      ${i.error ? callout("red", "Die letzte tägliche Sicherung ist fehlgeschlagen", esc(i.error)) : ""}
+      <div class="flex mt">
+        <button class="btn" type="button" data-bk-now ${i.running ? "disabled" : ""}>${i.running ? '<span class="spinner"></span> Läuft …' : `${icon("archive")} Jetzt sichern`}</button>
+        <button class="btn gray" type="button" data-bk-plan>${icon("clock")} Zeitplan ändern</button>
+        <button class="btn gray" type="button" data-bk-upload>${icon("refresh")} Aus Datei wiederherstellen</button>
+      </div></div>
+      <div class="panel mt"><div class="panel-head"><div class="panel-title">Vorhandene Sicherungen</div></div>
+      ${files.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Zeitpunkt</th><th>Art</th><th>Größe</th><th></th></tr></thead><tbody>
+        ${files.map((f) => { const when = fmtTime(f.created, true); return `<tr><td data-l="Zeitpunkt" class="t-main nowrap">${esc(when)}</td><td data-l="Art">${pill(...(BKINDS[f.kind] || [f.kind]))}</td><td data-l="Größe" class="nowrap">${esc(fmtBytes(f.size))}</td>
+          <td class="act"><button class="ib" type="button" title="Herunterladen" aria-label="Sicherung vom ${esc(when)} herunterladen" data-bk-get="${esc(f.name)}">${icon("download")}</button><button class="ib" type="button" title="Wiederherstellen" aria-label="Sicherung vom ${esc(when)} wiederherstellen" data-bk-restore="${esc(f.name)}">${icon("refresh")}</button><button class="ib red" type="button" title="Löschen" aria-label="Sicherung vom ${esc(when)} löschen" data-bk-del="${esc(f.name)}">${icon("trash")}</button></td></tr>`; }).join("")}
+        </tbody></table></div>` : '<p class="muted small">Noch keine Sicherung.</p>'}
+      ${callout("", "Sicherungen auch woanders aufbewahren", "Diese Dateien liegen im Ordner <code>backups</code> des Datenordners, also auf demselben Server. Fällt er aus, sind auch sie weg. Lade deshalb regelmäßig eine herunter, oder nimm den Ordner in die Sicherung des Docker-Hosts auf.")}
+      </div>`;
+    clearTimeout(timer);
+    if (i.running) timer = setTimeout(async () => { if (alive()) { info = await GET("/api/serverbackup").catch(() => info); if (alive()) draw(); } }, 3000);
+    const file = (b, k) => files.find((f) => f.name === b.dataset[k]);
+    qs("[data-bk-now]", box).onclick = (e) => run(e.currentTarget, async () => { info = await POST("/api/serverbackup/run"); setTimeout(draw); }, "Gesichert.");
+    qs("[data-bk-plan]", box).onclick = () => formDialog({
+      title: "Tägliche Sicherung", ic: "clock",
+      fields: [
+        { name: "enabled", label: "Jeden Tag sichern", type: "checkbox", value: i.enabled, wide: true },
+        { name: "time", label: "Uhrzeit", type: "time", value: i.time, hint: "War der Server zu der Zeit aus, holt er die Sicherung nach." },
+        { name: "keep", label: "Aufbewahren (Anzahl)", type: "number", min: 1, max: 90, value: i.keep, hint: "Ältere tägliche Sicherungen werden gelöscht. Von Hand erstellte bleiben." },
+      ],
+      submit: async (v) => { info = await PUT("/api/serverbackup", v); toast("Gespeichert."); draw(); },
+    });
+    qs("[data-bk-upload]", box).onclick = () => formDialog({
+      title: "Aus Datei wiederherstellen", ic: "refresh", tone: "red", button: "Wiederherstellen", text: warn,
+      fields: [
+        { name: "file", label: "Sicherungsdatei", type: "file", wide: true },
+        { name: "file_password", label: "Passwort der Datei", type: "password", autocomplete: "off", hint: "Beim Herunterladen vergeben. Leer lassen, wenn die Datei direkt aus dem Ordner backups stammt." },
+        pw, cert,
+      ],
+      submit: (v, dl) => restoreCall(() => uploadForm("/api/serverbackup/restore", { password: v.password, file_password: v.file_password, cert: v.cert ? "1" : "" }, qs('[name="file"]', dl).files[0])),
+    });
+    qsa("[data-bk-restore]", box).forEach((b) => b.onclick = () => formDialog({
+      title: `Sicherung vom ${fmtTime(file(b, "bkRestore").created, true)} wiederherstellen?`, ic: "refresh", tone: "red", button: "Wiederherstellen", text: warn,
+      fields: [pw, cert],
+      submit: (v) => restoreCall(() => POST(`/api/serverbackup/files/${enc(b.dataset.bkRestore)}/restore`, v)),
+    }));
+    qsa("[data-bk-get]", box).forEach((b) => b.onclick = () => formDialog({
+      title: "Sicherung herunterladen", ic: "download", button: "Herunterladen",
+      text: "Die Sicherung enthält alle Zugangsdaten der Zentrale und wird deshalb verschlüsselt. Ohne das Passwort der Datei lässt sie sich nicht wiederherstellen, also gut aufbewahren.",
+      fields: [
+        { name: "file_password", label: "Neues Passwort für die Datei", type: "password", autocomplete: "new-password", hint: "Mindestens 10 Zeichen." },
+        { name: "repeat", label: "Passwort wiederholen", type: "password", autocomplete: "new-password" },
+        pw,
+      ],
+      submit: async (v) => {
+        if (v.file_password !== v.repeat) throw Object.assign(new Error("Die Passwörter stimmen nicht überein."), { fields: { repeat: "Stimmt nicht überein." } });
+        await downloadBackup(b.dataset.bkGet, v);
+      },
+    }));
+    qsa("[data-bk-del]", box).forEach((b) => b.onclick = async () => {
+      if (await confirmDialog({ title: `Sicherung vom ${fmtTime(file(b, "bkDel").created, true)} löschen?`, text: "Sie lässt sich danach nicht mehr wiederherstellen." }))
+        run(b, async () => { info = await DEL(`/api/serverbackup/files/${enc(b.dataset.bkDel)}`); draw(); }, "Sicherung gelöscht.");
+    });
+  };
+  draw();
+}
+
+async function downloadBackup(name, v) {
+  let res;
+  try {
+    res = await fetch(`/api/serverbackup/files/${enc(name)}/download`, { method: "POST", headers: { "X-PK95": "1", "Content-Type": "application/json" }, credentials: "same-origin",
+      body: JSON.stringify({ password: v.password, file_password: v.file_password }) });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error || `Fehler ${res.status}`), { fields: d.fields || null, status: res.status }); }
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url; a.download = name.replace(/\.tar\.gz$/, "") + ".pk95backup";
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { if (e.status) throw e; throw new Error("Der Download ist abgebrochen."); }
+}
+
+// accountPane is the own account (all roles): passkeys, two-factor sign-in and password.
+function accountPane(pks) {
+  const pkProblem = passkeyProblem();
+  return `
+      <div class="panel"><div class="panel-head"><div class="panel-title">Konto</div></div>
+        <table class="kv"><tr><td>Angemeldet als</td><td><b>${esc(state.user)}</b></td></tr></table></div>
+      <div class="panel flush"><div class="panel-head"><div class="panel-title">Passkeys</div>${pkProblem ? "" : `<div class="actions"><button class="btn" type="button" data-pk-add>${icon("plus")} Passkey hinzufügen</button></div>`}</div>
+        <p class="panel-intro">Ohne Benutzername und Passwort anmelden: mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel. Das Passwort funktioniert weiterhin.</p>
+        ${pkProblem ? `<div class="pk-note">${callout("yellow", "Hier nicht möglich", esc(pkProblem))}</div>`
+      : pks.self_signed ? `<div class="pk-note">${callout("yellow", "Selbst signiertes Zertifikat", "Browser lassen Passkeys nur zu, wenn sie dem Zertifikat der Seite vertrauen. Eine bestätigte Zertifikatswarnung reicht nicht: Es braucht ein gültiges Zertifikat, z. B. über einen Reverse Proxy.")}</div>` : ""}
+        <div data-passkeys></div></div>
+      <div class="panel" data-totp><div class="panel-head"><div class="panel-title">Zwei-Faktor-Anmeldung</div></div><div class="flex"><span class="spinner"></span> Lade …</div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
+        <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
+          ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
+          ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden abgemeldet, Passkeys bleiben gültig.", autocomplete: "new-password" })}
+        </div><div><button class="btn" type="submit">Passwort ändern</button></div></form></div>`;
+}
+function bindAccount(el, pks) {
+  const drawPasskeys = (list) => {
+    qs("[data-passkeys]", el).innerHTML = list.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Gilt für</th><th>Erstellt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>
+      ${list.map((p) => `<tr><td data-l="Name" class="t-main">${esc(p.name)}</td><td data-l="Gilt für" class="mono small">${esc(p.rp_id)}</td>
+        <td data-l="Erstellt" class="small nowrap">${esc(fmtTime(p.created, true))}</td><td data-l="Zuletzt benutzt" class="small nowrap">${p.last_used ? esc(fmtAgo(p.last_used)) : '<span class="muted">nie</span>'}</td>
+        <td class="act"><button class="ib red" type="button" title="Entfernen" aria-label="Passkey ${esc(p.name)} entfernen" data-pk-del="${esc(p.id)}">${icon("trash")}</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div style="padding:0 16px 16px" class="muted small">Noch kein Passkey.</div>`;
+    qsa("[data-pk-del]", el).forEach((b) => b.onclick = async () => {
+      const p = list.find((x) => String(x.id) === b.dataset.pkDel);
+      if (await confirmDialog({ title: `Passkey „${p ? p.name : ""}“ entfernen?`, text: "Anmelden ist damit nicht mehr möglich, und andere Sitzungen, die damit gestartet wurden, enden. Auf dem Gerät oder im Passwortmanager löschst du ihn bei Bedarf selbst.", button: "Entfernen" }))
+        run(b, async () => { await DEL(`/api/passkeys/${enc(b.dataset.pkDel)}`); drawPasskeys((await GET("/api/passkeys")).passkeys || []); }, "Passkey entfernt.");
+    });
+  };
+  drawPasskeys(pks.passkeys || []);
+  const pkAdd = qs("[data-pk-add]", el);
+  if (pkAdd) pkAdd.onclick = () => formDialog({
+    title: "Passkey hinzufügen", ic: "key", button: "Weiter", cls: "",
+    text: `Danach fragt der Browser, wo der Passkey gespeichert werden soll. Er gilt für <b>${esc(location.hostname)}</b>.`,
+    fields: [{ name: "name", label: "Name", required: true, value: deviceName(), placeholder: "z. B. Laptop", hint: "Damit du ihn in der Liste wiedererkennst.", wide: true },
+      { name: "password", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password", wide: true }],
+    submit: async (v) => {
+      const b = await POST("/api/passkeys/begin", { name: v.name.trim(), password: v.password });
+      await POST("/api/passkeys", { id: b.id, credential: await passkeyCreate(b.options) });
+      drawPasskeys((await GET("/api/passkeys")).passkeys || []);
+      toast("Passkey eingerichtet.");
+    },
+  });
+  const pf = qs("[data-pw]", el);
+  formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
+  bindTOTP(qs("[data-totp]", el));
+}
+
+// bindTOTP fills the panel of the two-factor sign-in (TOTP): set up, new recovery codes, off.
+async function bindTOTP(box) {
+  const pwField = { name: "password", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password", wide: true };
+  const draw = (t) => {
+    box.innerHTML = `<div class="panel-head"><div class="panel-title">Zwei-Faktor-Anmeldung</div><div class="actions">${t.enabled
+      ? `<button class="btn gray" type="button" data-totp-codes>${icon("refresh")} Neue Wiederherstellungscodes</button><button class="btn gray" type="button" data-totp-off>Abschalten</button>`
+      : `<button class="btn" type="button" data-totp-on>${icon("shield")} Einrichten</button>`}</div></div>
+      <p class="hint" style="margin:0 0 12px">Nach dem Passwort zusätzlich ein Code aus einer Authenticator-App, z. B. Microsoft Authenticator, Google Authenticator oder einem Passwortmanager. Die Anmeldung mit Passkey braucht keinen Code.</p>
+      <table class="kv"><tr><td>Status</td><td>${t.enabled ? pill("eingerichtet", "green") : pill("aus")}</td></tr>
+        ${t.enabled ? `<tr><td>Wiederherstellungscodes</td><td>${int(t.recovery_left)} übrig${t.recovery_left <= 3 ? ` – ${pill("bitte neue erzeugen", "amber")}` : ""}</td></tr>` : ""}</table>`;
+    const on = (sel, fn) => { const b = qs(sel, box); if (b) b.onclick = fn; };
+    on("[data-totp-on]", () => formDialog({
+      title: "Zwei-Faktor-Anmeldung einrichten", ic: "shield", button: "Weiter", cls: "", fields: [pwField],
+      submit: async (v) => { const b = await POST("/api/account/totp/begin", { password: v.password }); setTimeout(() => confirm(b), 0); },
+    }));
+    on("[data-totp-codes]", () => formDialog({
+      title: "Neue Wiederherstellungscodes", ic: "refresh", button: "Erzeugen", cls: "", fields: [pwField],
+      text: "Die bisherigen Codes gelten danach nicht mehr.",
+      submit: async (v) => { const r = await POST("/api/account/totp/recovery", { password: v.password }); setTimeout(() => showCodes(r.codes), 0); },
+    }));
+    on("[data-totp-off]", () => formDialog({
+      title: "Zwei-Faktor-Anmeldung abschalten?", ic: "shield", tone: "red", button: "Abschalten", cls: "", fields: [pwField],
+      text: "Danach reicht wieder das Passwort. Die Wiederherstellungscodes verfallen.",
+      submit: async (v) => { draw(await POST("/api/account/totp/disable", { password: v.password })); toast("Zwei-Faktor-Anmeldung abgeschaltet."); },
+    }));
+  };
+  // confirm shows the QR code; a code from the app turns it on.
+  const confirm = (b) => formDialog({
+    title: "Mit der App verbinden", ic: "shield", button: "Einschalten", cls: "",
+    text: "Scanne den QR-Code mit deiner Authenticator-App und gib dann den Code ein, den sie anzeigt.",
+    fields: [{ type: "html", name: "qr", wide: true, html: `<img class="totp-qr" src="${esc(b.qr)}" alt="QR-Code für die Authenticator-App">
+        <details class="howto"><summary>Kein QR-Code möglich? Schlüssel von Hand eingeben</summary>
+          <div class="code"><pre>${esc(b.secret.match(/.{1,4}/g).join(" "))}</pre><button class="ib" type="button" title="Kopieren" aria-label="Schlüssel kopieren" data-copy="${esc(b.secret)}">${icon("copy")}</button></div>
+          <p class="hint">Zeitbasiert (TOTP), 6 Stellen, 30 Sekunden.</p></details>` },
+      { name: "code", label: "Code aus der App", required: true, mono: true, autocomplete: "one-time-code", placeholder: "123456", wide: true }],
+    onMount: (d) => { bindCopy(d); qs('[name="code"]', d).focus(); },
+    submit: async (v) => { const r = await POST("/api/account/totp", { id: b.id, code: v.code }); setTimeout(() => showCodes(r.codes), 0); },
+  });
+  // showCodes shows the recovery codes – only this once.
+  const showCodes = (codes) => {
+    const text = codes.join("\n");
+    const d = openDialog(`<div class="dlg-head"><span class="dlg-ic">${icon("key")}</span><div class="grow"><div class="dlg-title">Wiederherstellungscodes</div>
+        <p class="dlg-text">Jeder Code ersetzt einmal den Code aus der App, falls das Telefon fehlt. Bewahre sie sicher auf, z. B. im Passwortmanager – sie werden nur dieses eine Mal angezeigt.</p></div></div>
+      <div class="dlg-body"><div class="code totp-codes"><pre>${esc(text)}</pre><button class="ib" type="button" title="Kopieren" aria-label="Codes kopieren" data-copy="${esc(text)}">${icon("copy")}</button></div></div>
+      <div class="dlg-foot"><span class="spacer"></span><button class="btn" type="button" data-close>Fertig</button></div>`);
+    bindCopy(d);
+    qs("[data-close]", d).onclick = () => d.close();
+    d.addEventListener("close", async () => { try { draw(await GET("/api/account/totp")); } catch (e) { toastErr(e); } });
+    qs("[data-copy]", d).focus();
+  };
+  try { draw(await GET("/api/account/totp")); } catch (e) { box.innerHTML = `<div class="panel-head"><div class="panel-title">Zwei-Faktor-Anmeldung</div></div>${callout("rose", "Nicht geladen", esc(e.message))}`; }
+}
+
+// usersPanel: accounts and their roles (administrators only).
+async function usersPanel(box) {
+  if (state.pub) { box.innerHTML = `<div class="panel">${empty("In der Demo nicht zu sehen", "Hier legst du Benutzer an und vergibst Rollen.", "", "users")}</div>`; return; }
+  const draw = (users) => {
+    box.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Benutzer</div><div class="actions"><button class="btn" type="button" data-u-add>${icon("plus")} Benutzer anlegen</button></div></div>
+      <p class="panel-intro">Wer sich hier anmeldet und was er darf. Änderungen stehen unter „Ereignisse“.</p>
+      <div class="table-wrap"><table class="resp"><thead><tr><th>Benutzer</th><th>Rolle</th><th>Passkeys</th><th>2FA</th><th>Zuletzt angemeldet</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+      ${users.map((u) => {
+    const ib = (act, ic, l, red) => `<button class="ib${red ? " red" : ""}" type="button" data-u-${act}="${esc(u.id)}" title="${l}" aria-label="${esc(`${u.username}: ${l}`)}">${icon(ic)}</button>`;
+    return `<tr><td data-l="Benutzer"><div class="t-main">${esc(u.username)} ${u.me ? pill("du", "blue") : ""}</div><div class="t-sub">angelegt ${esc(fmtTime(u.created, true))}</div></td>
+        <td data-l="Rolle">${esc(ROLE_NAMES[u.role] || u.role)}</td>
+        <td data-l="Passkeys">${u.passkeys ? int(u.passkeys) : '<span class="muted">keine</span>'}</td>
+        <td data-l="2FA">${u.totp ? pill("an", "green") : '<span class="muted">aus</span>'}</td>
+        <td data-l="Zuletzt angemeldet" class="small nowrap">${u.last_login ? `<span title="${esc(fmtTime(u.last_login, true))}">${esc(fmtAgo(u.last_login))}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="actions-cell">${u.me ? `<span class="muted small">siehe „Konto“</span>` : `<div class="flex nowrap">${ib("role", "pencil", "Rolle ändern")}${ib("pw", "key", "Neues Passwort")}${u.passkeys ? ib("pk", "lock", "Passkeys entfernen") : ""}${u.totp ? ib("totp", "shield", "Zwei-Faktor-Anmeldung zurücksetzen") : ""}${ib("del", "trash", "Löschen", true)}</div>`}</td></tr>`;
+  }).join("")}
+      </tbody></table></div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Was die Rollen dürfen</div></div>
+        <table class="kv">${Object.keys(ROLE_HELP).map((k) => `<tr><td>${esc(ROLE_NAMES[k])}</td><td>${esc(ROLE_HELP[k])}</td></tr>`).join("")}</table></div>`;
+    const on = (act, fn) => qsa(`[data-u-${act}]`, box).forEach((b) => b.onclick = () => fn(users.find((u) => String(u.id) === b.getAttribute(`data-u-${act}`)), b));
+    const ends = "Das Konto wird überall abgemeldet.";
+    qs("[data-u-add]", box).onclick = () => formDialog({
+      title: "Benutzer anlegen", ic: "user", button: "Anlegen", cls: "",
+      fields: [{ name: "username", label: "Benutzername", required: true, wide: true, autocomplete: "off", placeholder: "z. B. m.muster" },
+        { name: "password", label: "Erstes Passwort", type: "password", required: true, wide: true, autocomplete: "new-password", hint: "Mindestens 10 Zeichen. Der Benutzer ändert es unter „Mein Konto“." },
+        { name: "role", label: "Rolle", type: "radio", value: "viewer", wide: true, options: roleOptions() }],
+      submit: async (v) => { draw((await POST("/api/users", v)).users); toast("Benutzer angelegt."); },
+    });
+    on("role", (u) => formDialog({
+      title: `Rolle von ${u.username}`, ic: "user", cls: "", text: ends,
+      fields: [{ name: "role", label: "Rolle", type: "radio", value: u.role, wide: true, options: roleOptions() }],
+      submit: async (v) => { draw((await PUT(`/api/users/${enc(u.id)}`, v)).users); toast("Gespeichert."); },
+    }));
+    on("pw", (u) => formDialog({
+      title: `Neues Passwort für ${u.username}`, ic: "key", cls: "", button: "Setzen", text: ends + (u.passkeys ? " Die Passkeys gelten weiter." : ""),
+      fields: [{ name: "password", label: "Neues Passwort", type: "password", required: true, wide: true, autocomplete: "new-password", hint: "Mindestens 10 Zeichen." }],
+      submit: async (v) => { draw((await POST(`/api/users/${enc(u.id)}/password`, v)).users); toast("Passwort gesetzt."); },
+    }));
+    on("pk", async (u, b) => {
+      if (await confirmDialog({ title: `Passkeys von ${u.username} entfernen?`, text: `Anmelden geht dann nur noch mit dem Passwort. ${ends}`, button: "Entfernen" }))
+        run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}/passkeys`)).users), "Passkeys entfernt.");
+    });
+    on("totp", async (u, b) => {
+      if (await confirmDialog({ title: `Zwei-Faktor-Anmeldung von ${u.username} zurücksetzen?`, text: `Zum Beispiel, wenn das Telefon verloren ist: Danach reicht das Passwort, und ${esc(u.username)} kann sie unter „Konto“ neu einrichten. ${ends}`, button: "Zurücksetzen", ic: "shield" }))
+        run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}/totp`)).users), "Zwei-Faktor-Anmeldung zurückgesetzt.");
+    });
+    on("del", async (u, b) => {
+      if (await confirmDialog({ title: `${u.username} löschen?`, text: "Das Konto wird überall abgemeldet und entfernt." }))
+        run(b, async () => draw((await DEL(`/api/users/${enc(u.id)}`)).users), "Benutzer gelöscht.");
+    });
+  };
+  draw((await GET("/api/users")).users);
+}
+
+const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"], ["backup", "Sicherung", "archive"], ["users", "Benutzer", "users"], ["account", "Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
-  const [sys, set] = await Promise.all([GET("/api/system"), GET("/api/settings")]);
+  if (!can("admin")) { // the own account is all there is
+    const pks = await GET("/api/passkeys");
+    if (token !== pageToken) return;
+    el.innerHTML = pageHead("Mein Konto", `Rolle: ${esc(ROLE_NAMES[state.role] || state.role)}`) + `<div class="set-pane">${accountPane(pks)}</div>`;
+    bindAccount(el, pks);
+    return;
+  }
+  const [sys, set, pks] = await Promise.all([GET("/api/system"), GET("/api/settings"), GET("/api/passkeys")]);
   if (token !== pageToken) return;
-  const g = set.general || {}, n = set.notify || {}, al = set.alerts || {}, envv = set.env || {};
+  const g = set.general || {}, n = set.notify || {}, al = set.alerts || {}, envv = set.env || {}, sess = set.sessions || {}, hbt = set.heartbeat || {};
+  const times = (list, cur, unit) => [[0, "Nie"], ...[...new Set([...list, cur])].filter(Boolean).sort((a, b) => a - b).map((v) => [v, sessionTime(v * unit)])];
   const has = (k) => !!n["has_" + k];
   el.innerHTML = pageHead("Einstellungen", "Für die Zentrale. Einen Kunden stellst du auf seiner Seite ein.") +
     `<div class="tabs set-tabs" role="tablist" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<button type="button" role="tab" data-stab="${k}" aria-selected="false" tabindex="-1">${icon(ic)}${l}</button>`).join("")}</div>
@@ -1269,6 +1771,12 @@ PAGES["/settings"] = async (el, token) => {
           <tr><td>Datenverzeichnis</td><td class="mono">${esc(sys.data_dir || "—")}</td></tr>
         </table>
         ${sys.fingerprint && !sys.trusted ? `<p class="muted small mt">Die Container prüfen beim Push das Zertifikat der Zentrale. Mit dem selbst signierten Zertifikat schlägt das fehl – die Zentrale daher hinter einen Reverse Proxy mit gültigem Zertifikat stellen (siehe README) oder ein eigenes Zertifikat als cert.pem/key.pem ins Datenverzeichnis legen.</p>` : ""}</div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Abmeldung</div></div>
+        <p class="panel-intro">Wann eine Anmeldung von selbst endet. Zwei Minuten vorher fragt die Oberfläche nach.</p>
+        <form class="form" data-sessions novalidate><div class="form-error" hidden></div><div class="form-grid">
+          ${field({ name: "idle_minutes", label: "Ohne Benutzung abmelden nach", type: "select", value: sess.idle_minutes, options: times([15, 30, 60, 120, 240, 480], sess.idle_minutes, 1), hint: "Dass sich eine Seite selbst aktualisiert, zählt nicht als Benutzung." })}
+          ${field({ name: "max_hours", label: "Höchstens angemeldet", type: "select", value: sess.max_hours, options: times([8, 12, 24, 72, 168], sess.max_hours, 60), hint: "Danach ist eine neue Anmeldung nötig, auch bei Benutzung. Für eine dauerhafte Anzeige beides auf „Nie“ stellen." })}
+        </div><div><button class="btn" type="submit">Speichern</button></div></form></div>
     </div></div>
     <div class="set-pane" data-spane="notify" hidden>
       <div class="panel"><div class="panel-head"><div class="panel-title">Was die Zentrale meldet</div></div>
@@ -1308,16 +1816,17 @@ PAGES["/settings"] = async (el, token) => {
           </div></div>
           <div class="flex"><button class="btn" type="submit">Speichern</button><button class="btn gray" type="button" data-test>Testnachricht senden</button></div>
         </form></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Lebenszeichen</div></div>
+        <p class="panel-intro">Optional: Ruft regelmäßig eine Adresse außerhalb auf, z. B. bei PK95 Uptime, Uptime Kuma oder healthchecks.io. Fällt die Zentrale selbst aus, bleiben die Aufrufe aus, und der andere Dienst schlägt Alarm.</p>
+        <form class="form" data-heartbeat novalidate><div class="form-error" hidden></div><div class="form-grid">
+          ${field({ name: "enabled", label: "Lebenszeichen senden", type: "checkbox", value: hbt.enabled, wide: true })}
+          ${field({ name: "url", label: "Adresse", value: hbt.url, mono: true, wide: true, placeholder: "https://uptime.example.org/api/push/TOKEN", hint: "Wird mit GET aufgerufen, solange die Zentrale arbeitet und ihre Datenbank beschreibbar ist." })}
+          ${field({ name: "interval", label: "Alle (Minuten)", type: "number", min: 1, max: 60, value: hbt.interval || 1, hint: "Beim anderen Dienst mindestens das Doppelte als Wartezeit einstellen." })}
+        </div><div data-hb-state>${heartbeatState(hbt)}</div><div><button class="btn" type="submit">Speichern</button></div></form></div>
     </div>
-    <div class="set-pane" data-spane="account" hidden>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Konto</div></div>
-        <table class="kv"><tr><td>Angemeldet als</td><td><b>${esc(state.user)}</b></td></tr></table></div>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
-        <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
-          ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
-          ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen.", autocomplete: "new-password" })}
-        </div><div><button class="btn" type="submit">Passwort ändern</button></div></form></div>
-    </div>`;
+    <div class="set-pane" data-spane="backup" hidden>${loadingPanel()}</div>
+    <div class="set-pane" data-spane="users" hidden>${loadingPanel()}</div>
+    <div class="set-pane" data-spane="account" hidden>${accountPane(pks)}</div>`;
   const stabs = qsa("[data-stab]", el);
   const showTab = (k) => {
     if (!STABS.some(([x]) => x === k)) k = "general";
@@ -1364,8 +1873,18 @@ PAGES["/settings"] = async (el, token) => {
     catch (err) { showErrors(nf, stripErr(err, "notify")); }
   });
 
-  const pf = qs("[data-pw]", el);
-  formSubmit(pf, async (v) => { await POST("/api/account/password", { old: v.old, new: v.new }); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); });
+  formSubmit(qs("[data-sessions]", el), async (v) => { await PUT("/api/settings", { sessions: { idle_minutes: Number(v.idle_minutes), max_hours: Number(v.max_hours) } }); toast("Gespeichert."); }, "sessions");
+  const hbForm = qs("[data-heartbeat]", el);
+  formSubmit(hbForm, async (v) => {
+    const r = await PUT("/api/settings", { heartbeat: { enabled: v.enabled, url: v.url.trim(), interval: v.interval || 1 } });
+    qs("[data-hb-state]", hbForm).innerHTML = heartbeatState(r.heartbeat || {});
+    toast(v.enabled ? "Gespeichert. Das erste Lebenszeichen geht in spätestens 30 Sekunden hinaus." : "Gespeichert.");
+  }, "heartbeat");
+
+  const lazy = (k, fn, what) => { const box = qs(`[data-spane="${k}"]`, el); fn(box).catch((e) => { box.innerHTML = callout("red", `${what} konnten nicht geladen werden`, esc(e.message)); }); };
+  lazy("backup", (box) => state.pub ? Promise.resolve(box.innerHTML = `<div class="panel">${empty("In der Demo nicht zu sehen", "Hier sichert sich die Zentrale jede Nacht selbst, und du stellst Sicherungen wieder her.")}</div>`) : backupPanel(box, () => token === pageToken), "Die Sicherungen");
+  lazy("users", usersPanel, "Die Benutzer");
+  bindAccount(el, pks);
 };
 
 document.addEventListener("DOMContentLoaded", render); // when boards.js has added its pages

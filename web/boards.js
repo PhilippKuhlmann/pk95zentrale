@@ -548,7 +548,7 @@ PAGES["/dashboards"] = async (el, token) => {
   let b = boards.find((x) => x.id === wanted) || boards.find((x) => x.id === lsGet("pk95zen-board")) || boards[0];
   if (!b) {
     if (wanted) history.replaceState({}, "", "/dashboards");
-    el.innerHTML = pageHead("Dashboards", intro) + empty("Noch kein Dashboard", "Fang mit einer Vorlage an, zum Beispiel dem Leitstand mit allen Kunden, und passe sie an.", `<button class="btn" type="button" data-b-new>${icon("plus")} Neues Dashboard</button>`, "desktop");
+    el.innerHTML = pageHead("Dashboards", intro) + empty("Noch kein Dashboard", "Fang mit einer Vorlage an, zum Beispiel dem Leitstand mit allen Kunden, und passe sie an.", `<button class="btn" type="button" data-b-new data-op>${icon("plus")} Neues Dashboard</button>`, "desktop");
     qs("[data-b-new]", el).onclick = () => newBoard();
     return;
   }
@@ -615,12 +615,12 @@ PAGES["/dashboards"] = async (el, token) => {
     const edit = boardEdit === b.id, list = boards.map((x) => (x.id === b.id ? b : x));
     setTitle(b.name);
     el.innerHTML = pageHead("Dashboards", intro, edit
-      ? `<button class="btn gray" type="button" data-b-tile>${icon("plus")} Kachel hinzufügen</button><button class="btn" type="button" data-b-edit>${icon("check")} Fertig</button>`
-      : `<a class="btn gray" href="/tv/${enc(b.id)}">${icon("enlarge")} Vollbild</a><a class="btn gray" href="/screens" data-go>${icon("desktop")} Fernseher</a><button class="btn gray" type="button" data-b-edit>${icon("pencil")} Bearbeiten</button><button class="btn" type="button" data-b-new>${icon("plus")} Neues Dashboard</button>`) +
+      ? `<button class="btn gray" type="button" data-b-tile data-op>${icon("plus")} Kachel hinzufügen</button><button class="btn" type="button" data-b-edit data-op>${icon("check")} Fertig</button>`
+      : `<a class="btn gray" href="/tv/${enc(b.id)}">${icon("enlarge")} Vollbild</a><a class="btn gray" href="/screens" data-go data-adm>${icon("desktop")} Fernseher</a><button class="btn gray" type="button" data-b-edit data-op>${icon("pencil")} Bearbeiten</button><button class="btn" type="button" data-b-new data-op>${icon("plus")} Neues Dashboard</button>`) +
       `<nav class="tabs" aria-label="Dashboards" role="tablist">${list.map((x) => `<button type="button" role="tab" data-b="${esc(x.id)}" aria-selected="${x.id === b.id}" tabindex="${x.id === b.id ? 0 : -1}">${esc(x.name)}</button>`).join("")}</nav>` +
       `<div class="board-bar"><span class="muted small">${esc(boardScopeText(b, names))}</span>${edit ? `<span class="muted small" data-b-hint></span><span class="spacer"></span><button class="btn gray sm" type="button" data-b-gaps>${icon("reduce")} Lücken schließen</button><button class="btn gray sm" type="button" data-b-set>${icon("cog")} Kunden und Name</button><button class="btn gray sm" type="button" data-b-copy>${icon("copy")} Duplizieren</button><button class="btn gray sm" type="button" data-b-del>${icon("trash")} Löschen</button>` : ""}</div>` +
       (b.tiles.length ? `<div class="board-wrap"><div class="board${edit ? " edit" : ""}">${b.tiles.slice().sort(byPlace).map((t) => tileSection(t, edit ? tools(t) : "")).join("")}</div></div>`
-        : empty("Dieses Dashboard ist leer", "Füge die erste Kachel hinzu: Kundenfelder, offene Probleme, eine Zahl oder die Uhrzeit.", `<button class="btn" type="button" data-b-tile>${icon("plus")} Kachel hinzufügen</button>`, "desktop"));
+        : empty("Dieses Dashboard ist leer", "Füge die erste Kachel hinzu: Kundenfelder, offene Probleme, eine Zahl oder die Uhrzeit.", `<button class="btn" type="button" data-b-tile data-op>${icon("plus")} Kachel hinzufügen</button>`, "desktop"));
     lay = b.tiles.map(place);
     applyLayout();
     if (watch) watch.disconnect();
@@ -914,8 +914,8 @@ function thresholdEditor(box, rows, fallback, none, save) {
       return `<tr><td data-l="Messwert"><b>${esc(metricLabel(n))}</b>${t.disabled ? ` ${pill("Aus")}` : ""}<div class="t-sub">${f ? `sonst (${esc(src)}): ${esc(thrText(f))}` : "sonst keine Grenze"}</div></td>
         <td data-l="Nur für">${inst ? `<span class="mono">${esc(inst)}</span>` : '<span class="muted">alle</span>'}</td><td data-l="Warnung" class="nowrap">${limit(t, "warn")}</td><td data-l="Kritisch" class="nowrap">${limit(t, "crit")}</td>
         <td data-l="Anzahl">${t.count > 1 && !t.disabled ? `${int(t.count)} Werte` : dash}</td>
-        <td class="act nowrap"><button class="ib" type="button" data-t-edit="${i}" title="Bearbeiten" aria-label="${esc(metricLabel(n))} bearbeiten">${icon("pencil")}</button> <button class="ib red" type="button" data-t-del="${i}" title="Entfernen" aria-label="${esc(metricLabel(n))} entfernen">${icon("trash")}</button></td></tr>`;
-    }).join("")}</tbody></table></div>` : `<p class="muted small">${esc(none)}</p>`) + `<div class="flex mt"><button class="btn gray sm" type="button" data-t-add>${icon("plus")} Schwellwert hinzufügen</button></div>`;
+        <td class="act nowrap"><button class="ib" type="button" data-adm data-t-edit="${i}" title="Bearbeiten" aria-label="${esc(metricLabel(n))} bearbeiten">${icon("pencil")}</button> <button class="ib red" type="button" data-adm data-t-del="${i}" title="Entfernen" aria-label="${esc(metricLabel(n))} entfernen">${icon("trash")}</button></td></tr>`;
+    }).join("")}</tbody></table></div>` : `<p class="muted small">${esc(none)}</p>`) + `<div class="flex mt"><button class="btn gray sm" type="button" data-t-add data-adm>${icon("plus")} Schwellwert hinzufügen</button></div>`;
     qs("[data-t-add]", box).onclick = () => dialog();
     qsa("[data-t-edit]", box).forEach((x) => x.onclick = () => dialog(+x.dataset.tEdit));
     qsa("[data-t-del]", box).forEach((x) => x.onclick = async () => {
@@ -966,10 +966,10 @@ async function paneThresholds(pane, inst, alive, reload) {
   const row = (r.instances || []).find((x) => x.id === inst.id), p = row.thresholds, global = r.thresholds || [], defs = r.defaults || [], own = inst.thresholds || [];
   const put = (list, off) => PUT(`/api/instances/${enc(inst.id)}/thresholds`, { thresholds: list, off });
   const rest = global.filter((t) => !own.some((o) => o.metric === t.metric));
-  pane.innerHTML = `<div class="panel"><div class="panel-head"><div class="panel-title">Schwellwerte der Zentrale ${policyPill(p)}</div><div class="actions"><button class="btn gray sm" type="button" data-off>${inst.no_thresholds ? "Wieder übernehmen" : "Kunden ausnehmen"}</button></div></div>
+  pane.innerHTML = `<div class="panel"><div class="panel-head"><div class="panel-title">Schwellwerte der Zentrale ${policyPill(p)}</div><div class="actions"><button class="btn gray sm" type="button" data-off data-adm>${inst.no_thresholds ? "Wieder übernehmen" : "Kunden ausnehmen"}</button></div></div>
       <p class="panel-intro" style="padding:0">${esc((POLICY[p.state] || POLICY.none)[2])} ${esc(localNote(p))}</p></div>
     ${inst.no_thresholds ? "" : `<div class="panel"><div class="panel-head"><div class="panel-title">Abweichend nur für diesen Kunden</div></div><div data-th></div></div>
-    <div class="panel flush"><div class="panel-head"><div class="panel-title">Von „Für alle Kunden“ <span class="muted small">${rest.length}</span></div><a class="btn gray sm" href="/thresholds" data-go>Bearbeiten</a></div>
+    <div class="panel flush"><div class="panel-head"><div class="panel-title">Von „Für alle Kunden“ <span class="muted small">${rest.length}</span></div><a class="btn gray sm" href="/thresholds" data-go data-adm>Bearbeiten</a></div>
       ${rest.length ? `<div class="rows">${rest.map((t) => `<div class="row"><div class="grow"><b>${esc(metricLabel(splitMetric(t.metric)[0]))}</b>${splitMetric(t.metric)[1] ? ` <span class="mono small">${esc(splitMetric(t.metric)[1])}</span>` : ""}</div><span class="small">${esc(thrText(t))}</span></div>`).join("")}</div>` : `<div class="rows"><div class="row muted">Keine.</div></div>`}</div>`}`;
   qs("[data-off]", pane).onclick = (e) => run(e.currentTarget, async () => { await put(own, !inst.no_thresholds); await reload(); });
   if (!inst.no_thresholds) thresholdEditor(qs("[data-th]", pane), own, (m) => { const g = findThr(global, m); return g ? [g, "alle Kunden"] : builtIn(defs)(m); }, "Keine Abweichungen, es gilt die Liste für alle Kunden.", async (list) => { const s = await put(list, false); setTimeout(() => reload().catch(() => {}), 0); return s.thresholds; });

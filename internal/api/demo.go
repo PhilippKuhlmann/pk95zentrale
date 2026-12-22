@@ -29,7 +29,7 @@ func demoAllows(r *http.Request) bool {
 
 // CreateDemoUser adds the shared account of the public demo.
 func CreateDemoUser(st *store.Store) error {
-	hash, err := hashPassword(DemoPassword)
+	hash, err := hashWith(DemoPassword, 1000) // public anyway, and signing in stays cheap
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
@@ -102,6 +103,35 @@ CREATE TABLE screens (
 );
 CREATE INDEX alerts_started ON alerts (started);
 `,
+	// accounts with roles, passkeys, two-factor sign-in, sign-out after inactivity
+	`
+ALTER TABLE users ADD COLUMN role           TEXT    NOT NULL DEFAULT 'viewer';
+ALTER TABLE users ADD COLUMN last_login     INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN totp_secret    TEXT    NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN totp_last      INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN passkey_handle BLOB;
+UPDATE users SET role = 'admin';
+CREATE TABLE passkeys (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id       INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	name          TEXT    NOT NULL,
+	rp_id         TEXT    NOT NULL,
+	credential_id BLOB    NOT NULL UNIQUE,
+	data          BLOB    NOT NULL,
+	sign_count    INTEGER NOT NULL DEFAULT 0,
+	created       INTEGER NOT NULL,
+	last_used     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX passkeys_user ON passkeys (user_id);
+CREATE TABLE totp_recovery (
+	user_id   INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	code_hash TEXT    NOT NULL,
+	PRIMARY KEY (user_id, code_hash)
+) WITHOUT ROWID;
+ALTER TABLE sessions ADD COLUMN passkey_id INTEGER REFERENCES passkeys (id) ON DELETE CASCADE;
+ALTER TABLE sessions ADD COLUMN last_seen  INTEGER NOT NULL DEFAULT 0;
+UPDATE sessions SET last_seen = created_at;
+`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -115,13 +145,23 @@ type Store struct {
 
 // Open opens (and migrates) the database file.
 func Open(path string) (*Store, error) {
+	// The database holds password hashes, tokens and customer data: readable by its owner
+	// only, whatever the umask (SQLite creates the file and its -wal/-shm with 0644).
+	if f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o600); err == nil {
+		f.Close()
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			os.Chmod(p, 0o600)
+		}
+	}
 	db, err := sql.Open("sqlite", "file:"+path+"?"+dsnOptions)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
 	s := &Store{db: db, path: path}
-	if err := s.migrate(); err != nil {
+	if err := s.migrate(path); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -142,10 +182,103 @@ func (s *Store) DBSize() int64 {
 	return n
 }
 
-func (s *Store) migrate() error {
+// backupPath is the copy of the database made before the last schema change.
+func backupPath(path string) string { return path + ".bak" }
+
+// backup writes a consistent copy of the database next to it (replacing the previous one).
+func (s *Store) backup(path string) error {
+	tmp := backupPath(path) + ".tmp"
+	if err := s.CopyTo(context.Background(), tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, backupPath(path))
+}
+
+// CopyTo writes a consistent copy of the running database to path (replacing a file there).
+func (s *Store) CopyTo(ctx context.Context, path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Created here with the permissions of the database: it holds the same secrets. VACUUM INTO
+	// accepts an existing empty file.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	f.Close()
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {
+		os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+// Size is the size of the database in bytes, without its free pages.
+func (s *Store) Size() (int64, error) {
+	var n int64
+	err := s.db.QueryRow("SELECT (page_count - freelist_count) * page_size FROM pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&n)
+	return n, err
+}
+
+// SchemaVersion is the schema this server knows.
+func SchemaVersion() int { return len(migrations) }
+
+// ErrNotRestorable is a database a server cannot run with; the text is for the user.
+var ErrNotRestorable = errors.New("Die Sicherung passt nicht")
+
+// PrepareRestore checks the database of a backup and brings it to the current schema, so the
+// server cannot fail to start with it. Sign-ins of that time are over.
+func PrepareRestore(path string) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	var v int
+	var check string
+	err = errors.Join(db.QueryRow("PRAGMA user_version").Scan(&v), db.QueryRow("PRAGMA quick_check(1)").Scan(&check), db.Close())
+	if err != nil {
+		return err
+	}
+	switch {
+	case check != "ok":
+		return fmt.Errorf("database damaged: %s", check)
+	case v < 1:
+		return fmt.Errorf("%w: Sie enthält keine Daten der Zentrale.", ErrNotRestorable)
+	case v > len(migrations):
+		return fmt.Errorf("%w: Sie stammt von einer neueren Version. Bitte zuerst den Server aktualisieren.", ErrNotRestorable)
+	}
+	s, err := Open(path)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(backupPath(path))
+	var admins int
+	err = s.db.QueryRow("SELECT COUNT(*) FROM users WHERE role = ?", RoleAdmin).Scan(&admins)
+	if err == nil && admins == 0 {
+		err = fmt.Errorf("%w: Sie enthält kein Konto eines Administrators.", ErrNotRestorable)
+	}
+	if err == nil {
+		_, err = s.db.Exec("DELETE FROM sessions")
+	}
+	return errors.Join(err, s.Close())
+}
+
+func (s *Store) migrate(path string) error {
 	var v int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
+	}
+	if v > len(migrations) {
+		// An older server on a newer database, e.g. after a rollback to the previous image.
+		// Migrations only add to the schema, so it can run; the backup has the state before.
+		log.Printf("store: the database was changed by a newer server version (schema %d, known %d); state before that update: %s",
+			v, len(migrations), backupPath(path))
+	}
+	if v > 0 && v < len(migrations) {
+		// Going back to the previous image needs the state from before, too.
+		if err := s.backup(path); err != nil {
+			log.Printf("store: backup before the schema change failed: %v", err)
+		}
 	}
 	for i := v; i < len(migrations); i++ {
 		tx, err := s.db.Begin()
@@ -238,9 +371,13 @@ func List[T any](s *Store, kind string) ([]T, error) {
 
 // User is an account of the web UI.
 type User struct {
-	ID       int64
-	Username string
-	Hash     string
+	ID        int64
+	Username  string
+	Hash      string
+	Role      string // RoleViewer, RoleOperator, RoleAdmin
+	Created   int64
+	LastLogin int64
+	TOTP      string // secret of the two-factor sign-in (base32), "" = not set up
 }
 
 // UserCount returns the number of accounts.
@@ -250,9 +387,14 @@ func (s *Store) UserCount() (int, error) {
 	return n, err
 }
 
-// CreateUser adds an account.
+// CreateUser adds an administrator (the first account).
 func (s *Store) CreateUser(username, hash string) (int64, error) {
-	res, err := s.db.Exec("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)", username, hash, time.Now().Unix())
+	return s.CreateUserRole(username, hash, RoleAdmin)
+}
+
+// CreateUserRole adds an account.
+func (s *Store) CreateUserRole(username, hash, role string) (int64, error) {
+	res, err := s.db.Exec("INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)", username, hash, role, time.Now().Unix())
 	if err != nil {
 		return 0, err
 	}
@@ -261,31 +403,31 @@ func (s *Store) CreateUser(username, hash string) (int64, error) {
 
 // UserByName finds an account by name.
 func (s *Store) UserByName(username string) (User, error) {
-	var u User
-	err := s.db.QueryRow("SELECT id, username, password_hash FROM users WHERE username = ?", username).Scan(&u.ID, &u.Username, &u.Hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, ErrNotFound
-	}
-	return u, err
+	return scanUser(s.db.QueryRow("SELECT "+userColumns+" FROM users WHERE username = ?", username))
 }
 
 // UserByID finds an account by id.
 func (s *Store) UserByID(id int64) (User, error) {
-	var u User
-	err := s.db.QueryRow("SELECT id, username, password_hash FROM users WHERE id = ?", id).Scan(&u.ID, &u.Username, &u.Hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return u, ErrNotFound
-	}
-	return u, err
+	return scanUser(s.db.QueryRow("SELECT "+userColumns+" FROM users WHERE id = ?", id))
 }
 
-// SetPassword replaces the password hash and ends all other sessions of the user.
-func (s *Store) SetPassword(userID int64, hash, keepToken string) error {
-	if _, err := s.db.Exec("UPDATE users SET password_hash = ? WHERE id = ?", hash, userID); err != nil {
+// SetPassword replaces the password hash and ends all other sessions of the user, both or nothing.
+// oldHash is the hash the old password was checked against ("" = an administrator sets a new one):
+// ErrNotFound when it is no longer valid – somebody who only knows the old password must not undo
+// a change made at the same time.
+func (s *Store) SetPassword(userID int64, oldHash, hash, keepToken string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, HashToken(keepToken))
-	return err
+	defer tx.Rollback()
+	if err := affected(tx.Exec("UPDATE users SET password_hash = ? WHERE id = ? AND (? = '' OR password_hash = ?)", hash, userID, oldHash, oldHash)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, HashToken(keepToken)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // HashToken is the hex SHA-256 under which tokens are stored.
@@ -294,30 +436,97 @@ func HashToken(token string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// CreateSession stores a new session token.
-func (s *Store) CreateSession(token string, userID int64, ttl time.Duration) error {
+// CreateSession stores a new session token. passkeyID is the passkey used to sign in, 0 for a
+// password; the session ends when that passkey is removed (and cannot start once it is gone).
+func (s *Store) CreateSession(token string, userID, passkeyID int64, ttl time.Duration) error {
 	now := time.Now()
-	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-		HashToken(token), userID, now.Unix(), now.Add(ttl).Unix())
+	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
+		HashToken(token), userID, sql.NullInt64{Int64: passkeyID, Valid: passkeyID != 0}, now.Unix(), now.Add(ttl).Unix(), now.Unix())
 	return err
 }
 
-// SessionUser returns the user of a valid session.
-func (s *Store) SessionUser(token string) (User, error) {
-	var id int64
-	err := s.db.QueryRow("SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?", HashToken(token), time.Now().Unix()).Scan(&id)
+// CreatePasswordSession stores a session for a user whose password was checked against u.Hash.
+// ErrNotFound: the password was changed since – checking it (and waiting for the second factor)
+// takes a while, and the change must end this sign-in like all others.
+func (s *Store) CreatePasswordSession(token string, u User, ttl time.Duration) error {
+	now := time.Now()
+	return affected(s.db.Exec(`INSERT INTO sessions (token_hash, user_id, passkey_id, created_at, expires_at, last_seen)
+		SELECT ?, id, NULL, ?, ?, ? FROM users WHERE id = ? AND password_hash = ?`,
+		HashToken(token), now.Unix(), now.Add(ttl).Unix(), now.Unix(), u.ID, u.Hash))
+}
+
+// SessionLimits end a session after Idle without use and at the latest Max after sign-in
+// (0: no limit of that kind).
+type SessionLimits struct{ Idle, Max time.Duration }
+
+// valid is the condition (with its arguments) of a session that has not ended at now.
+func (lim SessionLimits) valid(now int64) (string, []any) {
+	q, args := "expires_at > ?", []any{now}
+	if lim.Max > 0 {
+		q += " AND created_at > ?"
+		args = append(args, now-int64(lim.Max.Seconds()))
+	}
+	if lim.Idle > 0 {
+		q += " AND last_seen > ?"
+		args = append(args, now-int64(lim.Idle.Seconds()))
+	}
+	return q, args
+}
+
+// Session is a valid session: its user and how long it still lasts.
+type Session struct {
+	User User
+	Left int64 // seconds until it ends unless it is used
+	Max  bool  // Left is bound by the maximum duration: using the session does not renew it
+}
+
+// Session returns a valid session.
+func (s *Store) Session(token string, lim SessionLimits) (Session, error) {
+	now := time.Now().Unix()
+	q, args := lim.valid(now)
+	var id, created, end, seen int64
+	err := s.db.QueryRow("SELECT user_id, created_at, expires_at, last_seen FROM sessions WHERE token_hash = ? AND "+q,
+		append([]any{HashToken(token)}, args...)...).Scan(&id, &created, &end, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, ErrNotFound
+		return Session{}, ErrNotFound
 	}
 	if err != nil {
-		return User{}, err
+		return Session{}, err
 	}
-	return s.UserByID(id)
+	u, err := s.UserByID(id)
+	if err != nil {
+		return Session{}, err
+	}
+	if lim.Max > 0 {
+		end = min(end, created+int64(lim.Max.Seconds()))
+	}
+	ss := Session{User: u, Left: end - now, Max: true}
+	if idle := seen + int64(lim.Idle.Seconds()) - now; lim.Idle > 0 && idle < ss.Left {
+		ss.Left, ss.Max = idle, false
+	}
+	return ss, nil
+}
+
+// TouchSession notes that a session was used (a write at most every 15 seconds). One that has
+// ended under lim is not renewed: it must never come back.
+func (s *Store) TouchSession(token string, lim SessionLimits) error {
+	now := time.Now().Unix()
+	q, args := lim.valid(now)
+	_, err := s.db.Exec("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ? AND "+q,
+		append([]any{now, HashToken(token), now - 15}, args...)...)
+	return err
 }
 
 // DeleteSession ends a session.
 func (s *Store) DeleteSession(token string) error {
 	_, err := s.db.Exec("DELETE FROM sessions WHERE token_hash = ?", HashToken(token))
+	return err
+}
+
+// PruneSessions removes the sessions that have ended under lim.
+func (s *Store) PruneSessions(lim SessionLimits) error {
+	q, args := lim.valid(time.Now().Unix())
+	_, err := s.db.Exec("DELETE FROM sessions WHERE NOT ("+q+")", args...)
 	return err
 }
 
@@ -506,7 +715,7 @@ func (s *Store) History(ctx context.Context, id string, from int64) ([]Point, er
 	return out, rows.Err()
 }
 
-// Prune removes history, ended alerts and events older than maxAge and expired sessions.
+// Prune removes history, ended alerts and events older than maxAge.
 func (s *Store) Prune(maxAge time.Duration) error {
 	cut := time.Now().Add(-maxAge).Unix()
 	for _, q := range []string{pruneHistory, "DELETE FROM alerts WHERE ended > 0 AND ended < ?",
@@ -515,6 +724,5 @@ func (s *Store) Prune(maxAge time.Duration) error {
 			return err
 		}
 	}
-	_, err := s.db.Exec("DELETE FROM sessions WHERE expires_at <= ?", time.Now().Unix())
-	return err
+	return nil
 }

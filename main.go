@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -32,6 +33,16 @@ func main() {
 		PublicDemo:        publicDemo,
 		DemoMonitoringURL: strings.TrimSpace(os.Getenv("PK95_DEMO_MONITORING_URL")),
 		TrustedProxies:    os.Getenv("PK95_TRUSTED_PROXIES"),
+	}
+	if len(os.Args) > 1 {
+		if os.Args[1] != app.ResetCommand {
+			log.Fatalf("unknown command %q (known: %s)", os.Args[1], app.ResetCommand)
+		}
+		if err := app.ResetPassword(cfg.DataDir, os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "Fehler:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
