@@ -1,8 +1,32 @@
 "use strict";
-// Charts, copied from PK95 Monitoring (web/app.js) – keep in sync. The metric names are in boards.js.
+// Charts, the tab "Alle Diagramme" and the time window, copied from PK95 Monitoring (web/app.js) – keep in
+// sync. The names of the metrics are in boards.js.
 
+// ---------- charts (hand-written SVG) ----------
+const RANGES = [["1h", "1 Std."], ["6h", "6 Std."], ["24h", "24 Std."], ["7d", "7 Tage"], ["30d", "30 Tage"], ["1y", "1 Jahr"]];
+const RANGE_SECS = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000, "1y": 31536000 };
+const DEFAULT_SERIES = ["cpu.usage", "mem.usage", "disk.usage", "swap.usage", "net.rx", "net.tx", "if.rx", "if.tx", "storage.usage", "ping.rtt", "ping.loss", "http.time", "tcp.time", "dns.time", "cert.days", "ups.battery", "ups.load", "ups.runtime", "ups.power", "poe.power", "poe.usage", "printer.toner", "temp", "custom"];
 const N_COLORS = 6;
 const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+
+// defaultSelection picks the usual suspects; for many instances (switch ports, guests) only the busiest.
+const MAX_CHART_SERIES = 16; // per /metrics request, see maxChartSeries in internal/api/devices.go
+
+// Series carry uid "<device id>:<series id>" (a parent also lists its attached agents' series).
+function defaultSelection(series) {
+  const pick = series.filter((s) => DEFAULT_SERIES.includes(s.name));
+  const out = new Set();
+  const byN = groupBy(pick, (s) => s.name);
+  const ifScore = {}, ik = (s) => (s.dev || "") + "|" + s.instance;
+  for (const s of pick) if (s.name === "if.rx" || s.name === "if.tx" || s.name === "net.rx" || s.name === "net.tx") ifScore[ik(s)] = (ifScore[ik(s)] || 0) + (s.last_value || 0);
+  const topIf = new Set(Object.entries(ifScore).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k));
+  for (const [n, list] of byN) {
+    if (/^(if|net)\.(rx|tx)$/.test(n)) list.filter((s) => topIf.has(ik(s))).forEach((s) => out.add(s.uid));
+    else [...list].sort((a, b) => (b.last_value || 0) - (a.last_value || 0)).slice(0, 8).forEach((s) => out.add(s.uid));
+  }
+  if (!out.size) series.slice(0, 4).forEach((s) => out.add(s.uid));
+  return out;
+}
 
 function niceTicks(lo, hi, n, unit, minBase = 1) {
   if (!(hi > lo)) hi = lo + 1;
@@ -277,4 +301,216 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
   };
   box.onfocus = () => show(cur ?? to);
   box.onblur = hide;
+}
+
+// ---------- charts over the full width ----------
+// Where two charts fit side by side, each has a button that gives it the full width and more height.
+// The choice is remembered per metric (its first name), so the next switch port opens the same way.
+const CHART_MIN_W = 540; // the column width of .charts in style.css
+const wideCharts = () => { try { const l = JSON.parse(lsGet("pk95zen-wide") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+const canWiden = (charts, n) => n > 1 && charts.clientWidth >= 2 * CHART_MIN_W + (parseFloat(getComputedStyle(charts).columnGap) || 0);
+// chartPanelHTML is one chart panel: title, metric names, the button (can: see canWiden), legend, chart box.
+function chartPanelHTML({ title, names, legend, aria, i, can }) {
+  const wide = can && wideCharts().includes(names[0]), l = wide ? "Verkleinern" : "Auf volle Breite vergrößern";
+  return `<div class="panel chart-panel${wide ? " wide" : ""}"><div class="panel-head"><div class="panel-title">${esc(title)}</div><div class="flex"><span class="muted small mono">${esc(names.join(" · "))}</span>${can ? `<button class="ib sm-ib" type="button" data-wide="${esc(names[0])}" title="${l}" aria-label="${esc(`${title}: ${l}`)}">${icon(wide ? "reduce" : "enlarge")}</button>` : ""}</div></div>${legend}
+        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(aria)}" data-chart="${i}"></div></div>`;
+}
+// bindWide binds the buttons; redraw draws all charts again.
+function bindWide(charts, redraw) {
+  qsa("[data-wide]", charts).forEach((b) => b.onclick = () => {
+    const k = b.dataset.wide, l = wideCharts();
+    lsSet("pk95zen-wide", JSON.stringify(l.includes(k) ? l.filter((x) => x !== k) : [...l, k]));
+    redraw();
+    const n = qs(`[data-wide="${CSS.escape(k)}"]`, charts);
+    if (n) { n.focus({ preventScroll: true }); n.closest(".chart-panel").scrollIntoView({ block: "nearest" }); }
+  });
+}
+
+// ---------- chart time window: a preset range ending now, or a window of the user's own ----------
+// MIN_WIN/MAX_WIN bound a window of the user's own (the API takes 1 min … 400 days, see
+// metricWindow in internal/api/devices.go).
+const MIN_WIN = 600, MAX_WIN = 400 * 86400;
+// rangeBarHTML: the preset ranges, "Zeitraum …" and – while zoomed – earlier, later, zoom out, back.
+const rangeBarHTML = (range) => `<div class="seg" role="group" aria-label="Zeitraum">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}</div>
+  <button class="btn gray sm" type="button" data-win-pick aria-pressed="false" title="Von und bis selbst wählen – oder im Diagramm mit der Maus einen Ausschnitt markieren">${icon("calendar")} Zeitraum …</button>
+  <span class="zoom-ctl" data-zoom hidden><button class="ib" type="button" data-win-move="-1" title="Früher" aria-label="Früher">${icon("chevron-left")}</button><button class="ib" type="button" data-win-move="1" title="Später" aria-label="Später">${icon("chevron-right")}</button><button class="btn gray sm" type="button" data-win-out title="Doppelter Zeitraum (oder Doppelklick ins Diagramm)">${icon("zoom-out")} Herauszoomen</button><button class="btn gray sm" type="button" data-win-back>${icon("back")} Zurück</button></span>`;
+
+// chartWindow binds the controls of rangeBarHTML in bar and keeps the time window of a chart page:
+// a preset range (w.win null, the charts follow now) or a window of the user's own {from, to} –
+// marked in a chart, moved, zoomed out or picked as dates. hist is the zoom history of "Zurück".
+// changed() reloads the charts; onPreset(range) remembers a picked preset.
+function chartWindow(bar, range, changed, onPreset) {
+  const w = { range, win: null, hist: [] };
+  const sync = () => {
+    qsa("[data-range]", bar).forEach((x) => x.setAttribute("aria-pressed", !w.win && x.dataset.range === w.range));
+    qs("[data-win-pick]", bar).setAttribute("aria-pressed", !!w.win);
+    qs("[data-zoom]", bar).hidden = !w.win;
+    if (w.win) qs('[data-win-move="1"]', bar).disabled = w.win.to >= nowSec() - 60;
+    qs("[data-win-back]", bar).disabled = !w.hist.length;
+  };
+  // fit keeps the span between MIN_WIN and MAX_WIN around its middle and not past now
+  const fit = (from, to) => {
+    const span = Math.round(Math.min(MAX_WIN, Math.max(MIN_WIN, to - from)));
+    const end = Math.min(nowSec(), Math.round((from + to) / 2 + span / 2));
+    return { from: end - span, to: end };
+  };
+  const go = (win, push) => {
+    if (push) { w.hist.push(w.win ? w.win : { range: w.range }); if (w.hist.length > 30) w.hist.shift(); }
+    w.win = win; sync(); changed();
+  };
+  w.cur = () => w.win || { from: nowSec() - RANGE_SECS[w.range], to: nowSec() };
+  w.query = () => (w.win ? `from=${w.win.from}&to=${w.win.to}` : `range=${enc(w.range)}`);
+  w.zoom = (from, to) => go(fit(from, to), true);
+  w.out = () => { const c = w.cur(), h = (c.to - c.from) / 2; go(fit(c.from - h, c.to + h), true); };
+  const move = (dir) => { const c = w.cur(), h = (dir * (c.to - c.from)) / 2; go(fit(c.from + h, c.to + h), false); };
+  const back = () => { const p = w.hist.pop(); if (!p) return; if (p.range) { w.range = p.range; go(null, false); } else go(p, false); };
+  qsa("[data-range]", bar).forEach((b) => b.onclick = () => { w.range = b.dataset.range; w.hist = []; onPreset(w.range); go(null, false); });
+  qsa("[data-win-move]", bar).forEach((b) => b.onclick = () => move(+b.dataset.winMove));
+  qs("[data-win-out]", bar).onclick = w.out;
+  qs("[data-win-back]", bar).onclick = back;
+  qs("[data-win-pick]", bar).onclick = () => {
+    const c = w.cur();
+    formDialog({
+      title: "Zeitraum wählen", ic: "calendar", button: "Anzeigen", cls: "",
+      text: "Von wann bis wann die Diagramme reichen. Einen Ausschnitt kannst du auch direkt im Diagramm mit der Maus markieren.",
+      fields: [{ name: "from", label: "Von", type: "datetime-local", value: localInput(c.from) }, { name: "to", label: "Bis", type: "datetime-local", value: localInput(c.to) }],
+      submit: (v) => {
+        const f = Math.floor(new Date(v.from).getTime() / 1000), t = Math.floor(new Date(v.to).getTime() / 1000);
+        const bad = (k, m) => Object.assign(new Error(m), { fields: { [k]: m } });
+        if (!f) throw bad("from", "Bitte Datum und Uhrzeit angeben.");
+        if (!t) throw bad("to", "Bitte Datum und Uhrzeit angeben.");
+        if (f >= nowSec()) throw bad("from", "Liegt in der Zukunft.");
+        if (t <= f) throw bad("to", "Muss nach dem Beginn liegen.");
+        if (t - f > MAX_WIN) throw bad("to", "Höchstens 400 Tage.");
+        w.zoom(f, t);
+      },
+    });
+  };
+  sync();
+  return w;
+}
+
+// chartsTab: series picker and charts; att = attached agents [{device, status}] whose series a
+// parent offers too (fetched with the agent's own id, labelled "<node> · …" unless the node is
+// named like the parent).
+async function chartsTab(box, dv, st, alive, att = []) {
+  box.innerHTML = loadingPanel();
+  const srcs = [{ dev: dv.id, prefix: "", st }, ...att.map((a) => ({ dev: a.device.id, prefix: attLabel(a.device, dv), st: a.status || {} }))];
+  const res = await Promise.all(srcs.map((x, i) => GET(`${devAPI(x.dev)}/series`).catch((e) => { if (i === 0) throw e; return { series: [] }; })));
+  if (!alive()) return;
+  const series = [], names = {};
+  srcs.forEach((src, i) => {
+    const nm = Object.fromEntries((src.st.checks || []).map((c) => [c.key, c.name]));
+    const list = (res[i].series || []).map((x) => ({ ...x, uid: `${src.dev}:${x.id}`, dev: src.dev, prefix: src.prefix, own: i === 0, gk: `${src.dev}|${x.check_key || ""}` }));
+    list.forEach((x) => { names[x.gk] = (src.prefix ? src.prefix + " · " : "") + (nm[x.check_key] || x.check_key || "Weitere"); });
+    list.sort((a, b) => String(names[a.gk]).localeCompare(String(names[b.gk]), "de", { numeric: true }) || metricLabel(a.name).localeCompare(metricLabel(b.name), "de") || String(a.instance).localeCompare(String(b.instance), "de", { numeric: true }));
+    series.push(...list);
+  });
+  if (!series.length) {
+    box.innerHTML = empty("Noch keine Messwerte", "Sobald das Gerät Werte liefert, stehen sie hier als Diagramm – bis zu einem Jahr zurück.", "", "chart");
+    return;
+  }
+  const byUid = new Map(series.map((x) => [x.uid, x]));
+  const skey = (x) => (x.own ? "" : "@" + x.dev + "|") + x.name + "|" + (x.instance || "");
+  const selKey = `pk95zen-series:${view.inst}:${dv.id}`;
+  let sel;
+  try { const saved = JSON.parse(lsGet(selKey) || "null"); if (Array.isArray(saved)) sel = new Set(series.filter((x) => saved.includes(skey(x))).map((x) => x.uid)); } catch (e) { /* ignore */ }
+  if (!sel || !sel.size) sel = defaultSelection(series);
+  const range = RANGES.some(([k]) => k === lsGet("pk95zen-range")) ? lsGet("pk95zen-range") : "24h";
+  const groups = groupBy(series, (x) => x.gk);
+  box.innerHTML = `<div class="chart-bar">${rangeBarHTML(range)}
+      <span class="muted small" data-ch-info></span></div>
+    <details class="panel sp" data-sp><summary><span class="sp-title">${icon("list")} Werte auswählen</span><span class="muted small" data-sp-count></span>${icon("chevron-down", "sp-chev")}</summary>
+      <div class="sp-groups">${groups.map(([k, list]) => `<div class="sp-group"><b>${esc(names[k] || "Weitere")}</b>${list.map((x) => `<label class="check"><input type="checkbox" data-sid="${esc(x.uid)}" ${sel.has(x.uid) ? "checked" : ""}><span>${esc(metricLabel(x.name))}${x.instance ? ` <span class="muted">${esc(x.instance)}</span>` : ""}</span></label>`).join("")}</div>`).join("")}</div>
+      <div class="flex mt"><button class="btn gray sm" type="button" data-sp-def>Standardauswahl</button><button class="btn gray sm" type="button" data-sp-none>Keine</button></div></details>
+    <div class="charts" data-charts></div>`;
+  const charts = qs("[data-charts]", box);
+  let cache = null, loadTimer = null, loadSeq = 0;
+  const win = chartWindow(qs(".chart-bar", box), range, () => load().catch(toastErr), (k) => lsSet("pk95zen-range", k));
+  const count = () => { qs("[data-sp-count]", box).textContent = `${sel.size} von ${series.length}`; };
+  const save = () => { lsSet(selKey, JSON.stringify(series.filter((x) => sel.has(x.uid)).map(skey))); };
+  const drawCharts = () => {
+    if (!cache || !alive()) return;
+    const by = groupBy(cache.series || [], (x) => x.name + "|" + (x.unit || metricUnitOf(x.name)));
+    const di = (n) => { const i = DEFAULT_SERIES.indexOf(n); return i < 0 ? 99 : i; };
+    by.sort(([a], [b]) => di(a.split("|")[0]) - di(b.split("|")[0]) || metricLabel(a.split("|")[0]).localeCompare(metricLabel(b.split("|")[0]), "de"));
+    const from = cache.from || win.cur().from, to = cache.to || win.cur().to;
+    qs("[data-ch-info]", box).textContent = `${fmtTime(from, true)} bis ${fmtTime(to, true)}${cache.step ? ` · ein Punkt je ${fmtUptime(cache.step)}` : ""}`;
+    if (!by.length) { charts.innerHTML = empty("Keine Daten im Zeitraum", "", "", "chart"); return; }
+    const lbl = (x) => x.label || x.instance || metricLabel(x.name);
+    const can = canWiden(charts, by.length);
+    charts.innerHTML = by.map(([k, list], gi) => {
+      const [n, unit] = k.split("|");
+      list.sort((a, b) => (a.label !== undefined) - (b.label !== undefined) || String(lbl(a)).localeCompare(String(lbl(b)), "de", { numeric: true }));
+      const last = (x) => { for (let i = (x.points || []).length - 1; i >= 0; i--) if (isNum(x.points[i][1])) return x.points[i][1]; return null; };
+      const legend = list.length > 1 || list[0].instance || list[0].label ? `<div class="legend">${list.map((x, i) => `<span><i class="sw s${i % N_COLORS}"></i>${esc(lbl(x))} <b>${esc(fmtVal(last(x), unit))}</b>${avgHTML(x, unit)}</span>`).join("")}</div>` : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(list[0]), unit))}</b>${avgHTML(list[0], unit)}</span></div>`;
+      return chartPanelHTML({ title: metricLabel(n), names: [n], legend, i: gi, can,
+        aria: `Diagramm ${metricLabel(n)}, ${list.length} ${list.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen, mit + und − zoomen` });
+    }).join("");
+    bindWide(charts, drawCharts);
+    qsa("[data-chart]", charts).forEach((cb) => { const [k, list] = by[+cb.dataset.chart]; drawChart(cb, list, k.split("|")[1], from, to, cache.step, undefined, win); });
+  };
+  const load = async () => {
+    const chosen = series.filter((x) => sel.has(x.uid));
+    if (!chosen.length) { cache = null; charts.innerHTML = empty("Keine Werte ausgewählt", "Oben unter „Werte auswählen“ ankreuzen, was du sehen möchtest.", "", "chart"); return; }
+    charts.classList.add("loading");
+    const seq = ++loadSeq;
+    try {
+      // The API answers at most MAX_CHART_SERIES series of one device per request; larger selections are split.
+      const reqs = [];
+      for (const [dev, list] of groupBy(chosen, (x) => x.dev)) {
+        for (let i = 0; i < list.length; i += MAX_CHART_SERIES) reqs.push([dev, list.slice(i, i + MAX_CHART_SERIES)]);
+      }
+      const parts = await Promise.all(reqs.map(([dev, list]) => GET(`${devAPI(dev)}/metrics?series=${list.map((x) => enc(x.id)).join(",")}&${win.query()}`)
+        .then((r) => ({ ...r, series: (r.series || []).map((m) => { const x = byUid.get(`${dev}:${m.id}`); return x && x.prefix ? { ...m, label: `${x.prefix} · ${m.instance || metricLabel(m.name)}` } : m; }) }))));
+      if (!alive() || seq !== loadSeq) return; // a newer load (range or selection change) wins
+      const own = parts.find((p, i) => reqs[i][0] === dv.id) || parts[0];
+      cache = { ...own, step: Math.max(...parts.map((p) => p.step || 0)) || own.step, series: parts.flatMap((p) => p.series || []) };
+      drawCharts();
+    } finally { if (seq === loadSeq) charts.classList.remove("loading"); }
+  };
+  const changed = () => { count(); save(); clearTimeout(loadTimer); loadTimer = setTimeout(() => load().catch(toastErr), 350); };
+  qsa("[data-sid]", box).forEach((x) => x.onchange = () => { if (x.checked) sel.add(x.dataset.sid); else sel.delete(x.dataset.sid); changed(); });
+  const setAll = (n) => { sel = n; qsa("[data-sid]", box).forEach((x) => { x.checked = sel.has(x.dataset.sid); }); changed(); };
+  qs("[data-sp-def]", box).onclick = () => { lsSet(selKey, ""); setAll(defaultSelection(series)); };
+  qs("[data-sp-none]", box).onclick = () => setAll(new Set());
+  count();
+  onResize = () => { if (alive()) drawCharts(); };
+  await load();
+}
+
+// ---------- check page (/devices/<id>/checks/<key>): one check with its charts ----------
+// CHART_PAIRS: metrics drawn together in one chart [names, title, labels, second line dashed].
+const CHART_PAIRS = [
+  [["net.rx", "net.tx"], "Datenverkehr", ["Empfangen", "Gesendet"]],
+  [["if.rx", "if.tx"], "Datenverkehr", ["Empfangen", "Gesendet"]],
+  [["guest.netin", "guest.netout"], "Netzwerk", ["Empfangen", "Gesendet"]],
+  [["guest.diskread", "guest.diskwrite"], "Datenträger", ["Lesen", "Schreiben"]],
+  [["ups.input", "ups.output"], "Spannung", ["Eingang", "Ausgang"]],
+  [["mem.used", "mem.total"], "Arbeitsspeicher belegt", ["Belegt", "Gesamt"], true],
+  [["disk.used", "disk.total"], "Belegt", ["Belegt", "Gesamt"], true],
+  [["storage.used", "storage.total"], "Belegt", ["Belegt", "Gesamt"], true],
+  [["poe.power", "poe.budget"], "PoE-Leistung", ["Verbrauch", "Budget"], true],
+];
+const seriesUnit = (s) => s.unit || metricUnitOf(s.name);
+// checkCharts groups the series of one check into charts: the pairs above, else one chart per
+// metric name (several instances as several lines); ordered like the check's metrics.
+function checkCharts(series, c) {
+  const order = ((c && c.metrics) || []).map((m) => m.n);
+  const rank = (n) => (n === "uptime" ? 9999 : order.includes(n) ? order.indexOf(n) : 100 + (DEFAULT_SERIES.includes(n) ? DEFAULT_SERIES.indexOf(n) : 900));
+  const multi = new Set(series.map((s) => s.instance || "")).size > 1;
+  const used = new Set(), out = [];
+  for (const [names, title, labels, dash] of CHART_PAIRS) {
+    const list = series.filter((s) => names.includes(s.name));
+    if (!list.some((s) => s.name === names[0])) continue;
+    list.forEach((s) => used.add(s));
+    list.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name) || String(a.instance).localeCompare(String(b.instance), "de", { numeric: true }));
+    out.push({ title, names, unit: seriesUnit(list[0]), rank: Math.min(...names.map(rank)),
+      list: list.map((s) => ({ ...s, label: labels[names.indexOf(s.name)] + (multi && s.instance ? " " + s.instance : ""), dash: !!dash && names.indexOf(s.name) === 1 })) });
+  }
+  for (const [n, list] of groupBy(series.filter((s) => !used.has(s)), (s) => s.name)) {
+    list.sort((a, b) => String(a.instance).localeCompare(String(b.instance), "de", { numeric: true }));
+    out.push({ title: metricLabel(n), names: [n], unit: seriesUnit(list[0]), rank: rank(n), list: list.map((s) => ({ ...s, label: list.length > 1 && s.instance ? s.instance : metricLabel(n) })) });
+  }
+  return out.sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title, "de"));
 }

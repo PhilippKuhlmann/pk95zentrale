@@ -25,6 +25,7 @@ check: vet
 	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "not gofmt-formatted:"; echo "$$files"; exit 1; fi
 	node --check web/app.js
 	node --check web/boards.js
+	node --check web/checks.js
 	node --check web/charts.js
 	node --check web/device.js
 

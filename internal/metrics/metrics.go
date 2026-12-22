@@ -257,14 +257,18 @@ func (w *writer) add(device, checkKey string, v model.Value, raw bool) error {
 	if math.IsNaN(v.Value) || math.IsInf(v.Value, 0) || v.Name == "" {
 		return nil
 	}
-	k := key{device, v.Name, v.Instance}
+	part := v.Instance
+	if v.Series != "" {
+		part = v.Series
+	}
+	k := key{device, v.Name, part}
 	s := w.known[k]
 	if s == nil {
 		if len(w.known) >= maxSeries {
 			w.dropped++
 			return nil
 		}
-		res, err := w.create.Exec(w.instance, device, v.Name, v.Instance, v.Unit, checkKey)
+		res, err := w.create.Exec(w.instance, device, v.Name, part, v.Unit, checkKey)
 		if err != nil {
 			return err
 		}

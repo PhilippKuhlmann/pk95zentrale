@@ -159,8 +159,11 @@ func TestPublicDemoShowsChecks(t *testing.T) {
 	c, _ := newPublicDemoWith(t, values)
 	for _, d := range c.Devices() {
 		v, err := c.DeviceView(context.Background(), d.InstanceID, d.ID)
-		if err != nil || len(v.Parts) != 1 || len(v.Series) == 0 {
+		if err != nil || len(v.Parts) != 1 {
 			t.Fatalf("%s: %+v %v", d.Name, v, err)
+		}
+		if ser, err := c.DeviceSeries(d.InstanceID, d.ID); err != nil || len(ser) == 0 {
+			t.Fatalf("%s: series %v %v", d.Name, ser, err)
 		}
 		n := map[string]int{}
 		for _, x := range v.Parts[0].Checks {

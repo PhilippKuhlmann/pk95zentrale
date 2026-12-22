@@ -3,6 +3,9 @@
 "use strict";
 
 const ICONS = {
+"chevron-left": "M15.75 19.5L8.25 12l7.5-7.5",
+"chevron-right": "M8.25 4.5l7.5 7.5-7.5 7.5",
+"zoom-out": "M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM13.5 10.5h-6",
 "move": "M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5",
 "reduce": "M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25",
 "enlarge": "M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15",
@@ -436,6 +439,19 @@ function bindCopy(root) {
     catch (e) { toast("Kopieren nicht möglich – bitte markieren und kopieren.", "error"); }
   });
 }
+// keepView runs draw, which replaces the content of root, and keeps what the person had there: the
+// keyboard focus and the opened <details data-keep>. The focused control is found again by its
+// data-fk, else by its link or its data attribute (what it does).
+function keepView(root, draw) {
+  const open = new Map(qsa("details[data-keep]", root).map((x) => [x.dataset.keep, x.open]));
+  const ae = document.activeElement, had = ae && ae !== root && root.contains(ae);
+  const at = had && (["data-fk", "href"].find((n) => ae.hasAttribute(n)) || ae.getAttributeNames().find((n) => n.startsWith("data-")));
+  const sel = at && `[${at}="${CSS.escape(ae.getAttribute(at))}"]`, nth = at ? qsa(sel, root).indexOf(ae) : 0;
+  draw();
+  qsa("details[data-keep]", root).forEach((x) => { if (open.has(x.dataset.keep)) x.open = open.get(x.dataset.keep); });
+  const n = at && qsa(sel, root)[nth];
+  if (n) n.focus({ preventScroll: true });
+}
 const loadingPanel = () => `<div class="panel flex"><span class="spinner"></span> Lade …</div>`;
 
 // =====================================================================================
@@ -636,10 +652,15 @@ const empty = (title, text = "", action = "", ic = "archive") => `<div class="em
 const callout = (tone, title, text, actions = "") => `<div class="callout ${tone}"><div class="ct"><div class="ch">${esc(title)}</div><div class="cb">${text}</div></div>${actions ? `<div class="flex">${actions}</div>` : ""}</div>`;
 
 const PAGES = {};
+// pages with charts draw them again when the window changes (onResize, see checks.js)
+let resizeTimer = 0;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (onResize) onResize(); }, 150); });
+
 function route(p) {
   if (PAGES[p]) return PAGES[p];
   if (/^\/instances\/[^/]+$/.test(p)) return PAGES["/instances/:id"];
   if (/^\/instances\/[^/]+\/devices\/[^/]+$/.test(p)) return PAGES["/instances/:id/devices/:dev"];
+  if (/^\/instances\/[^/]+\/devices\/[^/]+\/checks\/[^/]+$/.test(p)) return PAGES["/instances/:id/devices/:dev/checks/:key"];
   if (/^\/dashboards\/[^/]+$/.test(p)) return PAGES["/dashboards"];
   return PAGES["/"];
 }
@@ -652,6 +673,7 @@ async function render() {
   if (location.pathname === "/screen") return screenPage(); // a TV, without an account (boards.js)
   clearTimeout(pageTimer);
   pageToken++;
+  onResize = null;
   if (!state.user) {
     try {
       const s = await GET("/api/session");
@@ -872,7 +894,7 @@ function eventRow(ev) {
 // alertRow: one active alert of an instance (Übersicht, Alarme).
 function alertRow(a, withInstance = true) {
   return `<div class="row al-row"><span class="al-sev">${sevPill(a.severity)}</span><div class="grow">
-      <div class="title">${withInstance ? `<a href="${instHref(a.instance_id, "alerts")}" data-go><b>${esc(a.instance_name)}</b></a> · ` : ""}${a.device_id ? deviceLink(a.instance_id, a.device_id, esc(a.device_name)) : esc(a.device_name)}${a.check_name ? " · " + esc(a.check_name) : ""}</div>
+      <div class="title">${withInstance ? `<a href="${instHref(a.instance_id, "alerts")}" data-go><b>${esc(a.instance_name)}</b></a> · ` : ""}${a.device_id ? deviceLink(a.instance_id, a.device_id, esc(a.device_name)) : esc(a.device_name)}${a.check_name ? " · " + alertCheck(a) : ""}</div>
       ${a.message ? `<div class="body">${esc(a.message)}</div>` : ""}
       <div class="t-sub" title="Seit ${esc(fmtTime(a.started, true))}">${esc(fmtSince(a.started))}${a.acked_by ? ` · quittiert von ${esc(a.acked_by)}` : ""}</div></div></div>`;
 }
@@ -1142,7 +1164,7 @@ function alertsTable(list, withInstance = true) {
   if (!list.length) return `<div style="padding:0 16px 16px" class="muted small">Keine Einträge.</div>`;
   return `<div class="table-wrap"><table class="resp"><thead><tr><th>Stufe</th>${withInstance ? "<th>Kunde</th>" : ""}<th>Gerät · Check</th><th>Meldung</th><th>Beginn</th><th>Dauer</th></tr></thead><tbody>
     ${list.map((a) => `<tr><td data-l="Stufe">${sevPill(a.severity)}</td>${withInstance ? `<td data-l="Kunde"><a href="${instHref(a.instance_id, "alerts")}" data-go>${esc(a.instance_name)}</a></td>` : ""}
-      <td data-l="Gerät · Check"><b>${a.device_id ? deviceLink(a.instance_id, a.device_id, esc(a.device_name)) : esc(a.device_name)}</b>${a.check_name ? " · " + esc(a.check_name) : ""}</td>
+      <td data-l="Gerät · Check"><b>${a.device_id ? deviceLink(a.instance_id, a.device_id, esc(a.device_name)) : esc(a.device_name)}</b>${a.check_name ? " · " + alertCheck(a) : ""}</td>
       <td data-l="Meldung" class="small">${esc(a.message || "")}${a.acked_by ? ` <span class="tag">quittiert von ${esc(a.acked_by)}</span>` : ""}</td>
       <td data-l="Beginn" class="nowrap small" title="${esc(fmtTime(a.started, true))}">${esc(fmtTime(a.started))}</td>
       <td data-l="Dauer" class="nowrap small">${a.ended ? esc(fmtDur(a.started, a.ended)) : pill("aktiv", a.severity === "crit" ? "rose" : "amber", true)}</td></tr>`).join("")}

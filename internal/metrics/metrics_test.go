@@ -169,3 +169,19 @@ func BenchmarkWrite(b *testing.B) {
 		}
 	}
 }
+
+func TestWebsitesOfOneDevice(t *testing.T) {
+	m := open1(t)
+	d := model.DeviceDetail{ID: "web"}
+	for i, id := range []string{"a", "b"} {
+		d.Checks = append(d.Checks, model.CheckDetail{Key: "net:" + id, Name: id, Values: []model.Value{
+			{Name: "http.time", Series: id, Value: float64(i + 1), Time: now}, {Name: "forecast.days", Value: 3}}})
+	}
+	if err := m.Write("a", now, []model.DeviceDetail{d}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.SeriesList("a", now, "web")
+	if err != nil || len(list) != 2 || list[0].CheckKey != "net:a" || list[0].Last != 1 || list[1].CheckKey != "net:b" || list[1].Last != 2 {
+		t.Fatalf("%+v %v", list, err)
+	}
+}

@@ -47,10 +47,18 @@ func TestDeviceDetails(t *testing.T) {
 			Values: []model.Value{{Name: "cpu.usage", Unit: "%", Value: 12, Time: now - 20}}}}}, {ID: "agent", Parent: "d1", Name: "agent"}, {}}
 	})
 	v := view()
-	if v.Note != "" || len(v.Parts) != 2 || v.Time != now || len(v.Series) != 1 || v.Series[0].Last != 12 || len(v.Parts[0].Checks[0].Message) > maxDetailText+3 {
+	if v.Note != "" || len(v.Parts) != 2 || v.Time != now || len(v.Parts[0].Checks[0].Message) > maxDetailText+3 {
 		t.Fatalf("details: %+v", v)
 	}
-	if h, err := e.c.History(in.ID, []int64{v.Series[0].ID}, now-3600, now); err != nil || len(h) != 1 || len(h[0].Points) != 1 {
+	ser, err := e.c.DeviceSeries(in.ID, "d1")
+	if err != nil || len(ser) != 1 || ser[0].Last != 12 {
+		t.Fatalf("series: %+v %v", ser, err)
+	}
+	sp, err := e.c.Sparks(in.ID, "d1")
+	if n := len(sp[0].Values); err != nil || len(sp) != 1 || n != 36 || sp[0].Values[n-1] == nil || *sp[0].Values[n-1] != 12 || sp[0].Values[0] != nil {
+		t.Fatalf("sparks: %+v %v", sp, err)
+	}
+	if h, err := e.c.History(in.ID, []int64{ser[0].ID}, now-3600, now); err != nil || len(h) != 1 || len(h[0].Points) != 1 {
 		t.Fatalf("history: %+v %v", h, err)
 	}
 	// they are kept apart from the state of the customer
@@ -59,8 +67,11 @@ func TestDeviceDetails(t *testing.T) {
 		t.Fatalf("status: %+v %v", sts[in.ID], err)
 	}
 
-	if _, err := e.c.DeviceView(ctx, in.ID, "agent"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("part as device: %v", err)
+	if v, err := e.c.DeviceView(ctx, in.ID, "agent"); err != nil || v.Device.ID != "d1" || len(v.Parts) != 2 {
+		t.Fatalf("attached agent: %+v %v", v, err)
+	}
+	if _, err := e.c.DeviceView(ctx, in.ID, "nope"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown device: %v", err)
 	}
 	if _, err := e.c.History("x", []int64{1}, 0, now); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("history of nobody: %v", err)

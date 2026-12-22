@@ -30,19 +30,22 @@ Auf beiden Wegen kommen alle Checks und Messwerte der Geräte mit, siehe [Gerät
   7 Tage** mit Erreichbarkeit (7 und 30 Tage), Geräte mit Problemen, Gerätetabelle, Alarme (aktiv und Verlauf),
   Schwellwerte, eigenes Dashboard, Verbindung (Push-URL, neuer Token, Abruf-Einstellungen), Wartungsfenster, Link ins Monitoring des Kunden.
 - **Geräte:** alle Geräte aller Kunden mit Filtern (Zustand, Kunde, Typ); der Name öffnet
-  Auslastung, Verlauf und alle Checks.
+  das Gerät mit allen Diensten und Diagrammen.
 - **Alarme:** nicht erreichbare Kunden und aktive Alarme, nach Kunde gruppiert; Verlauf.
 - **Ereignisse:** Kunde nicht erreichbar / wieder da, Zustandswechsel, neue und beendete Alarme, Änderungen.
 
 ## Geräte ansehen
 
 Das Monitoring beim Kunden ist von außen meist nicht erreichbar. Deshalb schickt jeder Container alle Checks mit ihren
-Messwerten mit, und die Zentrale zeigt je Gerät:
+Messwerten mit. Die Geräte sehen in der Zentrale genauso aus wie im Monitoring beim Kunden:
 
-- **Auslastung:** CPU, Arbeitsspeicher und vollste Festplatte.
-- **Verlauf** von 1 Stunde bis 1 Jahr: CPU, Speicher, Festplatten, Netzwerk und Ports, USV, Antwortzeiten, Temperaturen …
-- **Alle Checks** mit Zustand, Meldung und Wert. Ein Klick auf den Check zeigt seinen eigenen Verlauf und feste Angaben.
-  Proxmox, Veeam, Microsoft 365, Switches usw. sind genauso dabei wie Server mit Agent.
+- **Gerät:** alle Dienste mit Zustand, Zusammenfassung und Verlauf der letzten 6 Stunden, als Liste oder Kacheln, mit
+  Filter und „Auffällig“. Dazu die Reiter **Alle Diagramme** und **Alarme**. Angehängte Agents stehen beim Gerät dabei.
+- **Dienst** (Klick auf eine Zeile): aktueller Wert, Erklärung, **Diagramme** von 1 Stunde bis 1 Jahr oder für einen
+  eigenen Zeitraum (hineinziehen vergrößert), alle Werte und Angaben, geltende Schwellwerte mit Herkunft, Alarmverlauf.
+- Updates, Sicherungen und Systemprotokolle, die im Monitoring eigene Seiten haben, stehen hier als Dienste beim Gerät.
+
+Die Zentrale zeigt nur an. Checks übernehmen, ausblenden, quittieren oder sofort prüfen geht im Monitoring des Kunden.
 
 Der Verlauf beginnt mit der ersten Übertragung und hat einen Messpunkt je Übertragung (Standard: alle 5 Minuten). Wer es
 feiner braucht, stellt im Container ein kürzeres Intervall ein. Ist ein Kunde nicht erreichbar, bleibt der letzte Stand
@@ -189,7 +192,7 @@ Fingerabdruck übernehmen.
 ## Schnittstelle
 
 Sitzungs-API der Oberfläche (Cookie, ändernde Anfragen brauchen `X-PK95: 1`): `/api/overview`,
-`/api/instances[/{id}]`, `/api/instances/probe`, `/api/instances/{id}/token|pull|maintenance|timeline|devices/{dev}|values`,
+`/api/instances[/{id}]`, `/api/instances/probe`, `/api/instances/{id}/token|pull|maintenance|timeline|devices/{dev}[/series|sparks|metrics|alerts]`,
 `/api/instances/{id}/thresholds`, `/api/thresholds`, `/api/dashboards[/{id}[/data|preview|screen]]`,
 `/api/screens[/{id}[/link]]`, `/api/devices`, `/api/alerts`, `/api/events`, `/api/settings`, `/api/system`, `/api/users`,
 `/api/account/…`, `/api/passkeys`, `/api/serverbackup`. Was welche Rolle darf, steht in `internal/api/users.go` (`routeRole`). Fernseher

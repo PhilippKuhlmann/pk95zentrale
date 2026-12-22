@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -58,19 +59,25 @@ func TestPushDetails(t *testing.T) {
 
 	var v core.DeviceView
 	w := e.do(t, "GET", "/api/instances/"+in.ID+"/devices/d1", nil, nil)
-	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || len(v.Series) != 1 || len(v.Parts) != 1 {
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || len(v.Parts) != 1 {
 		t.Fatalf("device: %d %s", w.Code, w.Body)
 	}
-	if w := e.do(t, "GET", "/api/instances/"+in.ID+"/values?span=3600&series=1", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), ",42,42,42]") {
-		t.Fatalf("values: %d %s", w.Code, w.Body)
+	dev := "/api/instances/" + in.ID + "/devices/d1"
+	for path, want := range map[string]string{"/series": `"last_value":42`, "/sparks": "42]", "/metrics?range=1h&series=1": ",42,42,42]", "/alerts": `"alerts":[]`} {
+		if w := e.do(t, "GET", dev+path, nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
 	}
-	for q, want := range map[string]int{"span=3600&series=x": 400, "span=1&series=1": 400, "span=99999999999&series=1": 400, "series=1": 400,
-		"span=3600&series=1" + strings.Repeat(",1", 16): 400} {
-		if w := e.do(t, "GET", "/api/instances/"+in.ID+"/values?"+q, nil, nil); w.Code != want {
+	from, to := strconv.FormatInt(now-7200, 10), strconv.FormatInt(now, 10)
+	for q, want := range map[string]int{"range=1h&series=x": 400, "range=2h&series=1": 400, "series=1": 400, "range=1h&series=1" + strings.Repeat(",1", 16): 400,
+		"from=" + from + "&to=" + to + "&series=1": 200, "from=" + to + "&to=" + from + "&series=1": 400, "from=1&to=" + to + "&series=1": 400} {
+		if w := e.do(t, "GET", dev+"/metrics?"+q, nil, nil); w.Code != want {
 			t.Errorf("%s: %d", q, w.Code)
 		}
 	}
-	if w := e.do(t, "GET", "/api/instances/x/values?span=3600&series=1", nil, nil); w.Code != 404 {
-		t.Errorf("unknown customer: %d", w.Code)
+	for _, p := range []string{"", "/series", "/sparks", "/metrics?range=1h&series=1", "/alerts"} {
+		if w := e.do(t, "GET", "/api/instances/x/devices/d1"+p, nil, nil); w.Code != 404 {
+			t.Errorf("unknown customer %s: %d", p, w.Code)
+		}
 	}
 }

@@ -20,7 +20,8 @@ embedded vanilla-JS SPA in the PK95 Core design. Overview of features and env: `
   `internal/api/password.go`, `internal/backup`, and in `internal/{api,core,store}` the files for
   users, totp, passkeys, sessions, quota, serverbackup and heartbeat (with their tests), `web/style.css` (Zentrale additions at the end), the first part of `web/app.js`
   (icons, helpers, API, toasts, dialogs, forms – up to the "PK95 Monitoring Zentrale" banner).
-- `web/device.js` is the page of a device, `web/charts.js` its charts (copied from PK95 Monitoring, keep in sync).
+- `web/device.js` has the pages of a device and of a check, built like those of PK95 Monitoring; `web/checks.js` (service list,
+  cards, explanations) and `web/charts.js` are copied from its `web/app.js` without everything that changes something: keep in sync.
 - The containers cannot be reached from outside: everything to look at must come with the push, never by a link or call to them.
 - The UI calls an instance "Kunde". Dashboards, TV screens and thresholds are in `web/boards.js`.
 - Anonymous dashboards are made anonymous on the server (`core/anon.go`), never in the browser: new tile data must go

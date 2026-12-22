@@ -349,7 +349,7 @@ func TestPullWithPinnedCertificate(t *testing.T) {
 	if err != nil || len(v.Parts) != 1 || len(v.Parts[0].Checks) != 1 {
 		t.Fatalf("remote device %+v %v", v, err)
 	}
-	if k := v.Parts[0].Checks[0]; k.Name != "CPU" || k.Message != "97 % ≥ 90 %" || len(k.Values) != 1 || k.Values[0].Value != 97 {
+	if k := v.Parts[0].Checks[0]; k.Name != "CPU" || k.Reason != "97 % ≥ 90 %" || k.Message != "x" || len(k.Values) != 1 || k.Values[0].Value != 97 {
 		t.Fatalf("remote check %+v", k)
 	}
 

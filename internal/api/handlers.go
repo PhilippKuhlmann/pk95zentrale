@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -247,16 +248,77 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// deviceSeries answers the time series of a device.
+func (s *Server) deviceSeries(w http.ResponseWriter, r *http.Request) {
+	list, err := s.C.DeviceSeries(r.PathValue("id"), r.PathValue("dev"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"series": list})
+}
+
+// deviceSparks answers the last hours of all series of a device.
+func (s *Server) deviceSparks(w http.ResponseWriter, r *http.Request) {
+	list, err := s.C.Sparks(r.PathValue("id"), r.PathValue("dev"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"series": list})
+}
+
+// deviceAlerts answers the alerts of a device and its attached agents, newest first:
+// ?also=<agent>,<agent>&check=<key>&before=<id>.
+func (s *Server) deviceAlerts(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if _, err := s.C.Instance(r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	ids := []string{r.PathValue("dev")}
+	if q.Get("also") != "" {
+		ids = append(ids, strings.Split(q.Get("also"), ",")...)
+	}
+	if len(ids) > 200 {
+		writeErr(w, http.StatusBadRequest, "Zu viele Geräte.")
+		return
+	}
+	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+	limit := intParam(q.Get("limit"), 100, 1, 500)
+	list, err := s.C.St.Alerts(r.Context(), store.AlertQuery{InstanceID: r.PathValue("id"), DeviceIDs: ids, CheckKey: q.Get("check"), Before: before, Limit: limit})
+	if err != nil {
+		internalErr(w, "alerts", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"alerts": s.C.AlertRows(list, true), "more": len(list) == limit})
+}
+
 const (
 	maxChartSeries = 16
+	minChartSpan   = 60
 	maxChartSpan   = 400 * 86400
 )
 
-// values answers the course of series: ?series=1,2&span=<seconds until now>.
-func (s *Server) values(w http.ResponseWriter, r *http.Request) {
+var chartRanges = map[string]int64{"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "1y": 365 * 86400}
+
+// chartWindow reads ?range=24h or ?from=<unix>&to=<unix>.
+func chartWindow(q url.Values, now int64) (from, to int64, ok bool) {
+	if !q.Has("from") && !q.Has("to") {
+		span, ok := chartRanges[q.Get("range")]
+		return now - span, now, ok
+	}
+	from, err1 := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, err2 := strconv.ParseInt(q.Get("to"), 10, 64)
+	to = min(to, now)
+	return from, to, err1 == nil && err2 == nil && from > 0 && to-from >= minChartSpan && to-from <= maxChartSpan
+}
+
+// deviceValues answers the course of series: ?series=1,2 and a window (chartWindow).
+func (s *Server) deviceValues(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	span, err := strconv.ParseInt(q.Get("span"), 10, 64)
-	if err != nil || span < 60 || span > maxChartSpan {
+	from, to, ok := chartWindow(q, s.C.Now().Unix())
+	if !ok {
 		writeErr(w, http.StatusBadRequest, "Ungültiger Zeitraum.")
 		return
 	}
@@ -273,13 +335,16 @@ func (s *Server) values(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Höchstens "+strconv.Itoa(maxChartSeries)+" Messreihen auf einmal.")
 		return
 	}
-	to := s.C.Now().Unix()
-	list, err := s.C.History(r.PathValue("id"), ids, to-span, to)
+	list, err := s.C.History(r.PathValue("id"), ids, from, to)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"from": to - span, "to": to, "series": list})
+	step := int64(0)
+	for _, h := range list {
+		step = max(step, h.Step)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"from": from, "to": to, "step": step, "series": list})
 }
 
 func (s *Server) devices(w http.ResponseWriter, r *http.Request) {

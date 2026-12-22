@@ -163,7 +163,8 @@ func demoSummary(cu demoCustomer, ids map[string]int64, now time.Time, r *rand.R
 func demoKey(check string) string {
 	for word, key := range map[string]string{"Festplatte": "disk:", "Speicher": "pve:storage:", "local": "pve:storage:", "Updates": "updates", "Dienst": "svc:", "Arbeitsspeicher": "mem",
 		"CPU": "cpu", "TLS": "net:tls:", "HTTP": "net:http:", "Ping": "net:ping:", "Sicherung": "backup:", "Toner": "snmp:toner:", "Port": "snmp:if:", "Akku": "nut:battery",
-		"Last": "nut:load", "Status": "nut:status", "ZFS": "pve:zfs:", "Knoten": "pve:node:", "Temperatur": "snmp:temp:"} {
+		"Last": "nut:load", "Status": "nut:status", "ZFS": "pve:zfs:", "Knoten": "pve:node:", "Temperatur": "snmp:temp:",
+		"VM ": "pve:vm:", "Platte": "pve:disk:", "DNS": "net:dns:", "Netzwerk": "net:if:", "Auslagerung": "swap", "Erreichbarkeit": "reach"} {
 		if strings.HasPrefix(check, word) {
 			if strings.HasSuffix(key, ":") {
 				key += check

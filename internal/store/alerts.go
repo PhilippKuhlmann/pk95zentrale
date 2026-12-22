@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"pk95zentrale/internal/model"
@@ -73,11 +74,11 @@ func (s *Store) SyncAlerts(instanceID string, active []model.Alert, now int64) (
 			CheckName: r.CheckName, Severity: r.Severity, Message: r.Message, Started: r.Started, AckedBy: r.AckedBy, AckedAt: r.AckedAt}
 		old, ok := known[r.ID]
 		// An alert ended earlier comes back with the same remote id only after a container restore:
-		// reopen it (ON CONFLICT) instead of failing on the unique key.
+		// reopen it (ON CONFLICT) instead of failing on the unique key. It may be another alert then.
 		res, err := tx.Exec(`INSERT INTO alerts (instance_id, remote_id, device_id, device_name, check_key, check_name, severity, message, started, ended, acked_by, acked_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-			ON CONFLICT (instance_id, remote_id) DO UPDATE SET device_name = excluded.device_name, check_name = excluded.check_name,
-				severity = excluded.severity, message = excluded.message, ended = 0, acked_by = excluded.acked_by, acked_at = excluded.acked_at`,
+			ON CONFLICT (instance_id, remote_id) DO UPDATE SET device_id = excluded.device_id, device_name = excluded.device_name,
+				check_key = excluded.check_key, check_name = excluded.check_name, started = excluded.started, severity = excluded.severity, message = excluded.message, ended = 0, acked_by = excluded.acked_by, acked_at = excluded.acked_at`,
 			instanceID, a.RemoteID, a.DeviceID, a.DeviceName, a.CheckKey, a.CheckName, a.Severity, a.Message, a.Started, a.AckedBy, a.AckedAt)
 		if err != nil {
 			return nil, nil, err
@@ -117,6 +118,8 @@ func (s *Store) ActiveAlerts(ctx context.Context) ([]Alert, error) {
 // AlertQuery filters Alerts.
 type AlertQuery struct {
 	InstanceID string
+	DeviceIDs  []string // of the instance, nil = all
+	CheckKey   string
 	Before     int64 // id, for paging
 	Limit      int   // <= 0: 100
 }
@@ -131,6 +134,16 @@ func (s *Store) Alerts(ctx context.Context, q AlertQuery) ([]Alert, error) {
 	if q.InstanceID != "" {
 		sqlq += " AND instance_id = ?"
 		args = append(args, q.InstanceID)
+	}
+	if len(q.DeviceIDs) > 0 {
+		sqlq += " AND device_id IN (?" + strings.Repeat(", ?", len(q.DeviceIDs)-1) + ")"
+		for _, id := range q.DeviceIDs {
+			args = append(args, id)
+		}
+	}
+	if q.CheckKey != "" {
+		sqlq += " AND check_key = ?"
+		args = append(args, q.CheckKey)
 	}
 	if q.Before > 0 {
 		sqlq += " AND id < ?"

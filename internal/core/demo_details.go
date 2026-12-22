@@ -64,7 +64,10 @@ func demoNum(v float64) string { return strings.Replace(fmt.Sprintf("%.0f", v), 
 // demoDetail makes up the checks of a device at ts: as many as its summary counts, the bad ones
 // matching its alerts.
 func demoDetail(d model.DeviceSummary, alerts []model.Alert, ts int64) model.DeviceDetail {
-	out := model.DeviceDetail{ID: d.ID, Name: d.Name, Type: d.Type, Checks: []model.CheckDetail{}}
+	out := model.DeviceDetail{ID: d.ID, Name: d.Name, Type: d.Type, State: d.State, LastPoll: ts, LastOK: ts, Checks: []model.CheckDetail{}}
+	if d.Type == "agent" {
+		out.System, out.Agent = "Microsoft Windows Server 2022 Standard", "1.4.2"
+	}
 	val := func(name, inst, unit string, v float64) model.Value {
 		return model.Value{Name: name, Instance: inst, Unit: unit, Value: v, Time: ts}
 	}
@@ -144,7 +147,7 @@ func demoDetail(d model.DeviceSummary, alerts []model.Alert, ts int64) model.Dev
 			{"System", "Temperatur", "%s °C", []model.Value{wave("temp", "", "°C", 34, 52, 0.4)}, nil},
 			{"System", "Lüfter", "alle in Ordnung", nil, nil}, {"System", "Netzteil", "in Ordnung", nil, nil}, {"System", "Laufzeit", "112 Tage", nil, nil}}
 		for i := 1; len(good) < 60; i++ {
-			g := c{"Ports", fmt.Sprintf("Port %d", i), "verbunden, 1 Gbit/s", nil, nil}
+			g := c{"Ports", fmt.Sprintf("Port %d", i), "Verbunden, 1 Gbit/s", nil, map[string]string{"Status": "verbunden", "Geschwindigkeit": "1 Gbit/s"}}
 			if p := fmt.Sprintf("Port %d", i); i <= 6 {
 				g.values = []model.Value{wave("if.rx", p, "B/s", 1e3, 3e7, 1), wave("if.tx", p, "B/s", 1e3, 2e7, 1)}
 			}
@@ -177,7 +180,41 @@ func demoDetail(d model.DeviceSummary, alerts []model.Alert, ts int64) model.Dev
 		}
 		out.Checks = append(out.Checks, model.CheckDetail{Key: demoKey(g.name), Name: g.name, Group: g.group, State: "ok", Message: g.msg, Since: ts - int64(demoHash(d.ID, g.name)%(20*86400)), Facts: g.facts, Values: g.values})
 	}
+	demoRules(&out)
 	return out
+}
+
+// demoRules gives the checks what the settings of a customer would: some only watched, some
+// hidden, and the thresholds in effect.
+func demoRules(d *model.DeviceDetail) {
+	defaults := map[string]model.Threshold{}
+	for _, t := range model.DefaultThresholds() {
+		defaults[t.Metric] = t
+	}
+	seen := map[string]bool{}
+	for i := range d.Checks {
+		k := &d.Checks[i]
+		switch k.Name {
+		case "Druckwarteschlange", "Dienst Druckwarteschlange", "Lüfter", "VM 106":
+			if k.State == "ok" {
+				k.Mode = "quiet"
+			}
+		case "Dienst Benutzerprofildienst":
+			k.Mode = "new"
+		}
+		if k.State != "ok" {
+			k.Reason = k.Message
+		}
+		for _, v := range k.Values {
+			if t, ok := defaults[v.Name]; ok && !seen[v.Name] {
+				seen[v.Name] = true
+				d.Limits = append(d.Limits, model.Limit{Threshold: t, Source: model.LimitDefault})
+			}
+		}
+	}
+	if d.Type == "agent" {
+		d.Hidden = []model.HiddenCheck{{Key: "svc:Xbox Live-Authentifizierung", Name: "Dienst Xbox Live-Authentifizierung", Group: "Dienste"}}
+	}
 }
 
 func demoDetails(s model.Summary, ts int64) []model.DeviceDetail {
