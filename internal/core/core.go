@@ -205,6 +205,7 @@ func (c *Core) Tick(ctx context.Context) {
 		if !in.Enabled {
 			continue
 		}
+		c.reportMissedLocked(in, st, now.Unix())
 		if in.Mode == model.ModePull && !c.pulling[id] && now.Unix()-st.LastTry >= int64(in.Interval*60)-5 {
 			c.pulling[id] = true
 			due = append(due, in)
@@ -234,6 +235,26 @@ func (c *Core) Tick(ctx context.Context) {
 			log.Printf("prune sessions: %v", err)
 		}
 	}
+}
+
+// reportMissedLocked reports an outage that began in a maintenance window, once the window is
+// over and the instance is still away. After a start of the Zentrale the instance first gets the
+// time to send a summary: it may have come back meanwhile.
+func (c *Core) reportMissedLocked(in model.Instance, st *model.InstanceStatus, now int64) {
+	if !st.Unreported || inMaintenance(in, now) || now-c.Started <= staleAfter(in) {
+		return
+	}
+	st.Unreported = false
+	c.saveLocked(st)
+	since := st.LastSeen
+	if since == 0 {
+		since = st.Since
+	}
+	body := "Ausfall während der Wartung, keine Zusammenfassung mehr seit " + time.Unix(since, 0).Format("02.01.2006 15:04") + "."
+	if st.Error != "" {
+		body += " " + st.Error
+	}
+	c.eventAsync("critical", displayName(in, st), "Kunde nicht erreichbar", body, in.ID, c.Settings().Alerts.Offline && !in.NoAlerts, "critical")
 }
 
 // staleAfter is how long an instance may stay silent before it counts as offline (seconds):
@@ -734,7 +755,13 @@ func (c *Core) setStateLocked(in model.Instance, st *model.InstanceStatus, state
 		log.Printf("history: %v", err)
 	}
 	name := displayName(in, st)
-	quiet := !in.Enabled || in.NoAlerts || inMaintenance(in, now)
+	if state == model.StateOffline {
+		st.Unreported = inMaintenance(in, now)
+	}
+	quiet := !in.Enabled || in.NoAlerts || inMaintenance(in, now) || st.Unreported
+	if state != model.StateOffline {
+		st.Unreported = false // back before anybody was told
+	}
 	wantOffline := c.Settings().Alerts.Offline && !quiet
 	switch {
 	case state == model.StateOffline:

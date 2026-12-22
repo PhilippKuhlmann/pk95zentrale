@@ -71,6 +71,8 @@ Die Container benachrichtigen ihre eigenen Empfänger. Die Zentrale ergänzt, wa
 Keine Benachrichtigungen für deaktivierte Kunden, Kunden mit „Keine Benachrichtigungen“ und während eines
 Wartungsfensters. Wege: E-Mail, Telegram, ntfy, Gotify, Webhook (derselbe Code wie in PK95 Monitoring).
 
+Fällt ein Kunde während der Wartung aus und ist danach noch weg, kommt die Meldung, sobald die Wartung endet.
+
 **Lebenszeichen** (*Einstellungen → Benachrichtigungen*, optional): Die Zentrale ruft jede Minute eine Adresse außerhalb auf,
 z. B. bei PK95 Uptime, Uptime Kuma oder healthchecks.io. Fällt sie selbst aus, bleiben die Aufrufe aus, und der andere
 Dienst schlägt Alarm.
