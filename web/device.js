@@ -91,6 +91,7 @@ PAGES["/instances/:id/devices/:dev"] = async (el, token) => {
       metaItem("clock", "Letzter Kontakt", seen ? `Kontakt ${esc(fmtAgo(seen))}` : "noch kein Kontakt", seen ? `Letzter Kontakt ${fmtTime(seen, true)}` : "Letzter Kontakt"),
       ...data.attached.map((a) => metaItem("link", "Angehängt", `${esc(SRC_LABELS[a.device.type] || TYPE_LABELS[a.device.type] || a.device.type)} ${esc(a.device.name)}${a.device.agent ? ` <span class="pk-mono">${esc(a.device.agent)}</span>` : ""}`)),
     ].join("")}</ul>`;
+    if (token === pageToken) setTitle(`${data.instance.name} - ${d.name}`);
     const html = pageHead(`${esc(d.name)} ${statePill(devState(d))}`, sub, "", [instHref(inst, "devices"), data.instance.name]) + deviceNotes(data);
     keepView(head, () => { head.innerHTML = html; });
   };
@@ -217,6 +218,7 @@ PAGES["/instances/:id/devices/:dev/checks/:key"] = async (el, token) => {
       top = `<section class="pk-panel ze-now"><div><div class="mo-value${v.word ? " mo-value--word" : ""}">${val}</div>${v.sub ? `<div class="pk-muted">${esc(v.sub)}</div>` : ""}</div>${notes.length ? `<div class="pk-break--any">${notes.map((x) => `<p>${x}</p>`).join("")}</div>` : ""}</section>`;
     } else if (hidden) top = callout("", "Ausgeblendet", "Dieser Check wird beim Kunden durch eine Regel verworfen, neue Werte werden nicht gespeichert. Der bisherige Verlauf steht unten.");
     else if (part().status.checks.length) top = callout("yellow", "Diesen Check gibt es zurzeit nicht", "Das Gerät meldet ihn nicht mehr, zum Beispiel weil ein Gast gelöscht oder ein Dienst entfernt wurde. Der bisherige Verlauf und die Alarme stehen unten.");
+    if (alive()) setTitle(`${data.instance.name} - ${part().device.name || data.summary.name} ${name}`);
     head.innerHTML = pageHead(`${esc(name)} ${c ? ckPill(c) : hidden ? pill("Ausgeblendet") : part().status.checks.length ? pill("Nicht vorhanden") : ""}`, sub, "", [deviceHref(inst, dv.id), dv.name]) + deviceNotes(data) + top;
     keepView(explBox, () => { explBox.innerHTML = explainHTML(c, limit); });
   };
