@@ -19,8 +19,8 @@ function alertRow(a, withInstance = true) {
   return `<li><div class="pk-break--any">${withInstance ? `<a href="${instHref(a.instance_id, "alerts")}" data-go>${esc(a.instance_name)}</a> · ` : ""}<b>${a.device_id ? deviceLink(a.instance_id, a.device_id, esc(a.device_name)) : esc(a.device_name)}</b>${a.check_name ? " · " + alertCheck(a) : ""}
       ${a.message ? `<small class="ze-msg">${esc(a.message)}</small>` : ""}<small><span data-pk-tip="Seit ${esc(fmtTime(a.started, true))}">${esc(fmtSince(a.started))}</span>${a.acked_by ? ` · quittiert von ${esc(a.acked_by)}` : ""}</small></div>${sevPill(a.severity)}</li>`;
 }
-// tile: a key figure, coloured only while there is something to it.
-const tileInner = (ic, tone, n, label) => `<span class="pk-tile__icon${tone && n ? ` pk-tile__icon--${tone}` : ""}">${icon(ic)}</span><span><b>${n}</b><span>${esc(label)}</span></span>`;
+// stat: a status card, filled with its colour only while there is something to it. attrs = href or data-…
+const stat = (tag, attrs, ic, tone, n, word, sub = "") => `<${tag} class="pk-stat${tone && n ? ` pk-stat--${tone}` : ""}" ${attrs}>${icon(ic)}<b>${n}</b><span>${esc(word)}${sub ? `<small>${esc(sub)}</small>` : ""}</span></${tag}>`;
 
 // instCard: status card of a customer (Übersicht).
 function instCard(r) {
@@ -58,9 +58,10 @@ const fmtAvail = (v) => (isNum(v) && v >= 0 ? (v >= 99.995 ? "100" : fmtNum(v, v
 const avail = (v) => { const c = !isNum(v) || v < 0 || v >= 99.9 ? "" : v >= 99 ? "ze-yellow" : "ze-red"; return c ? `<b class="${c}">${fmtAvail(v)}</b>` : fmtAvail(v); };
 
 // ---------- overview ----------
-const TILES = [
-  ["offline", "signal", "Offline", "red"], ["crit", "x", "Kritisch", "red"], ["warn", "warn", "Warnung", "yellow"],
-  ["ok", "check", "OK", "green"], ["maintenance", "wrench", "Wartung", "yellow"], ["new", "clock", "Wartet auf Daten", ""],
+// status cards of the customers; the last two only while there are any
+const STATS = [
+  ["ok", "check", "OK", "green", "in Ordnung"], ["warn", "warn", "Warnung", "yellow", "beobachten"], ["crit", "x", "Kritisch", "red", "mit Fehler"], ["offline", "power", "Offline", "red", "keine Daten"],
+  ["maintenance", "wrench", "Wartung", "yellow", "geplant"], ["new", "clock", "Neu", "", "wartet auf Daten"],
 ];
 const addBtn = (attr = "data-add") => `<button class="pk-btn" type="button" ${attr} data-adm>${icon("plus")} Kunde anlegen</button>`;
 
@@ -90,13 +91,12 @@ PAGES["/"] = async (el, token) => {
         `<a class="pk-btn pk-btn--plain" href="/instances?state=bad" data-go>Kunden ansehen</a>`);
     const open = alerts.filter((a) => !a.acked_by);
     const devTotal = Object.entries(dv).filter(([k]) => k !== "disabled").reduce((a, [, n]) => a + int(n), 0);
-    const tiles = `<div class="pk-grid ze-tiles ze-tiles--8">${TILES.map(([k, ic, l, t]) => `<a class="pk-tile" href="/instances?state=${k}" data-go>${tileInner(ic, t, int(c[k]), l)}</a>`).join("")}
-      <a class="pk-tile" href="/devices" data-go>${tileInner("server", "", devTotal, "Geräte")}</a>
-      <a class="pk-tile" href="/alerts" data-go>${tileInner("bell", open.some((a) => a.severity === "crit") ? "red" : "yellow", open.length, "Offene Alarme")}</a></div>`;
+    const stats = `<div class="pk-stats"><section><h2>${plural(list.length, "Kunde", "Kunden")}</h2><div>${STATS.filter(([k], i) => i < 4 || int(c[k])).map(([k, ic, l, t, sub]) => stat("a", `href="/instances?state=${k}" data-go`, ic, t, int(c[k]), l, sub)).join("")}</div></section>
+      <section><h2>Bei allen Kunden</h2><div>${stat("a", `href="/devices" data-go`, "server", "", devTotal, devTotal === 1 ? "Gerät" : "Geräte", "überwacht")}${stat("a", `href="/alerts" data-go`, "bell", open.some((a) => a.severity === "crit") ? "red" : "yellow", open.length, open.length === 1 ? "Alarm" : "Alarme", "offen")}</div></section></div>`;
     const groups = groupBy([...list].sort(byName), (x) => x.group || "").sort(([a], [b]) => (a === "") - (b === "") || a.localeCompare(b, "de"));
     const cards = groups.map(([g, items]) => `<section class="pk-stack"><div class="ze-group"><h2 class="pk-panel__title">${esc(g || (groups.length > 1 ? "Ohne Ordner" : "Kunden"))} <span class="pk-muted">${items.length}</span></h2>${allLink("/instances" + (groups.length > 1 ? "?group=" + enc(g || "-") : ""), "Als Liste")}</div>
         <div class="ze-cards">${items.sort(byIState).map(instCard).join("")}</div></section>`).join("");
-    return head + notice + tiles + `<div class="ze-cols"><div class="pk-stack">${cards}</div><div class="pk-stack">
+    return head + notice + stats + `<div class="ze-cols"><div class="pk-stack">${cards}</div><div class="pk-stack">
         ${panel("Offene Alarme", open.length ? `<ul class="pk-list">${open.slice(0, 12).map((a) => alertRow(a)).join("")}</ul>` : nothing(alerts.length ? "Alle Alarme sind quittiert." : "Kein Kunde meldet einen Alarm."), { flush: true, count: open.length, actions: allLink("/alerts"), foot: open.length > 12 ? `und ${open.length - 12} weitere` : "" })}
         ${panel("Ereignisse", (r.events || []).length ? `<ul class="pk-list">${r.events.map((e) => eventRow(e)).join("")}</ul>` : nothing("Noch keine Ereignisse."), { flush: true, actions: allLink("/events") })}</div></div>`;
   };
@@ -342,9 +342,9 @@ PAGES["/instances/:id"] = async (el, token) => {
 
   const paneOverview = (pane, r, sum) => {
     const c = r.counts || {}, now = nowSec();
-    const tiles = [["crit", "x", "Kritisch", "red"], ["warn", "warn", "Warnung", "yellow"], ["ok", "check", "OK", "green"], ["unknown", "info", "Unbekannt", ""], ["maintenance", "wrench", "Wartung", "yellow"], ["disabled", "power", "Deaktiviert", ""]];
+    const stats = [["ok", "check", "OK", "green", "in Ordnung"], ["warn", "warn", "Warnung", "yellow", "beobachten"], ["crit", "x", "Kritisch", "red", "mit Fehler"], ["unknown", "info", "Unbekannt", "", "ohne Werte"], ["maintenance", "wrench", "Wartung", "yellow", "geplant"], ["disabled", "power", "Deaktiviert", "", "nicht überwacht"]].filter(([k], i) => i < 3 || int(c[k]));
     const bad = ((sum && sum.devices) || []).filter((d) => ["crit", "warn"].includes(devState(d))).sort((a, b) => RANK[devState(b)] - RANK[devState(a)] || byName(a, b));
-    pane.innerHTML = (sum ? `<div class="pk-grid ze-tiles">${tiles.map(([k, ic, l, t]) => `<button type="button" class="pk-tile" data-devstate="${k}">${tileInner(ic, t, int(c[k]), l)}</button>`).join("")}</div>` : "") +
+    pane.innerHTML = (sum ? `<div class="pk-stats"><section><h2>${plural((sum.devices || []).length, "Gerät", "Geräte")}</h2><div>${stats.map(([k, ic, l, t, s]) => stat("button", `type="button" data-devstate="${k}"`, ic, t, int(c[k]), l, s)).join("")}</div></section></div>` : "") +
       panel("Zustand der letzten 7 Tage", `<div class="pk-stack">${timelineBar(data.timeline, now - 7 * 86400, now)}</div>`, { actions: `<span class="pk-muted">Erreichbar: 7 Tage ${avail(data.avail_7d)}, 30 Tage ${avail(data.avail_30d)}</span>` }) +
       `<div class="ze-cols">${panel("Geräte mit Problemen", bad.length ? `<ul class="pk-list">${bad.map((d) => `<li><div class="pk-break--any"><b>${deviceLink(r.id, d.id, esc(d.name))}</b> <span class="pk-muted">${esc(TYPE_LABELS[d.type] || d.type)}</span>${d.message ? `<small class="ze-msg">${esc(d.message)}</small>` : ""}</div>${statePill(devState(d))}</li>`).join("")}</ul>` : nothing(sum ? "Alle Geräte sind in Ordnung." : "Noch keine Daten."),
         { flush: true, count: bad.length, actions: `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-alldev>Alle Geräte</button>` })}
