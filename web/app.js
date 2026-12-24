@@ -523,9 +523,10 @@ function loginPage() {
   mount(sheet("Anmeldung", `<form novalidate>
       ${state.expired ? callout("yellow", "Deine Anmeldung ist abgelaufen", "Nach dem Anmelden geht es auf dieser Seite weiter.") : ""}
       ${formError()}
-      ${state.pub ? callout("", "Demo", `Benutzer <b class="ze-inline">${esc(state.pub.user)}</b>, Passwort <b class="ze-inline">${esc(state.pub.password)}</b>`) : ""}
-      ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
-      ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
+      ${state.pub ? `<div class="pk-note" role="note" data-demo-login><div><b>Demo</b>Alle Daten sind Beispieldaten. Die Felder sind schon ausgefüllt.
+        <dl class="pk-note__list"><dt>Benutzer</dt><dd>${esc(state.pub.user)}</dd><dt>Passwort</dt><dd>${esc(state.pub.password)}</dd></dl></div></div>` : ""}
+      ${field({ name: "username", label: "Benutzername", autocomplete: "username", value: state.pub?.user })}
+      ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password", value: state.pub?.password })}
       <button class="pk-btn pk-btn--wide" type="submit">Anmelden</button>${passkeyLogin()}
       ${state.pub ? "" : `<details class="pk-more"><summary>${icon("chevron-down")} Passwort vergessen?</summary>
         <div class="pk-stack"><p>Ein Administrator setzt dir unter „Einstellungen“, „Benutzer“ ein neues.</p>
@@ -535,6 +536,7 @@ function loginPage() {
     const r = await POST("/api/login", v);
     if (r.totp) totpLogin(r.ticket, v.username); else signedIn(r, v.username);
   });
+  if (state.pub) qs("[type=submit]", form).focus(); // filled in already: no keyboard on a phone
   const pk = qs("[data-passkey]", form);
   if (pk) pk.onclick = async () => {
     showErrors(form, null);
