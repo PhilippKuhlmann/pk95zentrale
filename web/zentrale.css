@@ -58,7 +58,6 @@ tr[data-href] { cursor: pointer; }
 .ze-group > h2 { min-width: 0; overflow-wrap: anywhere; }
 .ze-group > a { flex: none; }
 .pk-table .pk-tag { white-space: normal; overflow-wrap: anywhere; }
-.pk-table td.pk-break--any { overflow-wrap: anywhere; } /* checks.css breaks cells at words */
 .ze-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; }
 .ze-card { display: flex; flex-direction: column; gap: 10px; text-decoration: none; transition: border-color .15s; }
 .pk .ze-card { color: var(--pk-ink); }
