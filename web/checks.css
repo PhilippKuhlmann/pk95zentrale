@@ -56,6 +56,7 @@
 .mo-card__link::after { content: ""; position: absolute; inset: 0; }
 .mo-card__act, .mo-card__head .pk-badge { position: relative; z-index: 1; }
 .mo-card .mo-spark { margin-top: auto; height: 32px; width: 100%; }
+.mo-card > .pk-bar { flex: none; } /* in a column flex: 1 would stretch its height */
 .mo-card__msg { overflow-wrap: anywhere; }
 .mo-value { font-size: var(--pk-text-title); font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mo-value--word { font-size: var(--pk-text-dialog); }
