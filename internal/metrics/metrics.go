@@ -118,6 +118,16 @@ func Open(path string) (*DB, error) {
 }
 
 func open(path string) (*DB, error) {
+	// The values belong to the customers: readable by the owner only. SQLite gives -wal and -shm
+	// the rights of the database, so it must have the right ones before it is opened first.
+	if f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o600); err == nil {
+		f.Close()
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			_ = os.Chmod(p, 0o600)
+		}
+	}
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate")
 	if err != nil {
 		return nil, err
@@ -127,7 +137,6 @@ func open(path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	_ = os.Chmod(path, 0o600)
 	return &DB{db: db}, nil
 }
 

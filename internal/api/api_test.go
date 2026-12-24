@@ -170,7 +170,7 @@ func TestPushFlow(t *testing.T) {
 func TestLoginDrawingsArePublic(t *testing.T) {
 	e := newTEnv(t)
 	e.s = New(e.s.C, web.FS, Options{})
-	for _, p := range []string{"/plans/zentrale.svg", "/plans/zentrale-dark.svg"} {
+	for _, p := range []string{"/ui/plans/zentrale.svg", "/ui/plans/zentrale-dark.svg", "/ui/logos/zentrale.svg"} {
 		w := e.do(t, "GET", p, nil, nil)
 		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg") {
 			t.Errorf("%s: %d %q", p, w.Code, w.Header().Get("Content-Type"))

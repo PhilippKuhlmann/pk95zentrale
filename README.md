@@ -260,7 +260,7 @@ Anmeldung: Benutzer `demo`, Passwort `pk95-demo-2026` (steht auch auf der Anmeld
 
 ```bash
 make test        # go test -race ./...
-make check       # vet, gofmt, node --check web/app.js und web/boards.js
+make check       # vet, gofmt, node --check für die Skripte der Oberfläche
 make demo        # http://127.0.0.1:18097, Einrichtungscode in data/demo/setup-code
 PK95_DEMO=1 go run .   # öffentliche Demo auf http://127.0.0.1:8080
 ```

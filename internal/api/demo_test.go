@@ -248,3 +248,13 @@ func TestDemoVisitorsDoNotLockEachOtherOut(t *testing.T) {
 		t.Errorf("second visitor: %d", c)
 	}
 }
+
+// What the public demo refuses is a page for a browser that opens an address of the UI and JSON
+// for the API.
+func TestErrorPage403(t *testing.T) {
+	e, _ := newDemoEnv(t, Options{})
+	checkErrorPage(t, e.do(t, "POST", "/instances", nil, html), http.StatusForbidden, "Kein Zugriff", "Zur Übersicht")
+	if w := e.do(t, "POST", "/api/instances", nil, html); w.Code != http.StatusForbidden || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		t.Errorf("API: %d %q", w.Code, w.Header().Get("Content-Type"))
+	}
+}

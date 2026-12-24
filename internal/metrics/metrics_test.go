@@ -222,3 +222,38 @@ func TestLimits(t *testing.T) {
 		t.Errorf("%d samples, %v", n, err)
 	}
 }
+
+// Nobody but the owner may read the values, whatever the umask: not on the first start, and not
+// after an older version left the files readable for all.
+func TestFilesArePrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DBFile)
+	check := func(when string) {
+		t.Helper()
+		for _, p := range []string{path, path + "-wal", path + "-shm"} {
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != 0o600 {
+				t.Errorf("%s: %s has %v", when, filepath.Base(p), fi.Mode().Perm())
+			}
+		}
+	}
+	m, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("first start")
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := Open(path) // the first one stays open, as closing it would remove -wal and -shm
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("next start")
+	again.Close()
+	m.Close()
+}

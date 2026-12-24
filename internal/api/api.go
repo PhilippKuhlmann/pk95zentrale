@@ -96,6 +96,7 @@ func New(c *core.Core, web fs.FS, opt Options) *Server {
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer recovered(w, r)
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
@@ -104,6 +105,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Security-Policy", csp)
 	}
 	if s.C.Opt.PublicDemo && !demoAllows(r) {
+		if wantsPage(r) {
+			errorPage(w, http.StatusForbidden, "")
+			return
+		}
 		writeErr(w, http.StatusForbidden, demoLocked)
 		return
 	}
@@ -923,37 +928,4 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "details": s.C.WantsDetails(), "thresholds": th})
-}
-
-// ---- static ----
-
-// static serves the web UI. Page paths (no dot) get index.html; fonts are cached for a
-// year, everything else is revalidated.
-func (s *Server) static() http.Handler {
-	files := http.FileServerFS(s.Web)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			writeErr(w, http.StatusNotFound, "Unbekannter Pfad.")
-			return
-		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			writeErr(w, http.StatusMethodNotAllowed, "Methode nicht erlaubt.")
-			return
-		}
-		p := strings.TrimPrefix(r.URL.Path, "/")
-		if p == "" || !strings.Contains(p, ".") || strings.HasPrefix(p, "instances/") {
-			r2 := r.Clone(r.Context())
-			r2.URL.Path = "/"
-			w.Header().Set("Cache-Control", "no-cache")
-			files.ServeHTTP(w, r2)
-			return
-		}
-		if strings.HasPrefix(p, "fonts/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			w.Header().Set("Cache-Control", "no-cache")
-		}
-		files.ServeHTTP(w, r)
-	})
 }
