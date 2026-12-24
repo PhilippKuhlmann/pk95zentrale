@@ -264,9 +264,8 @@ const confirmDialog = ({ title, text = "", button = "Löschen", tone: t = "red" 
 // ---------- unsaved input ----------
 // A live refresh, a lost connection or an ended sign-in must not take away what somebody typed.
 // The dialogs note it themselves; a form on a page (inside #page) does after its first change,
-// until saved(form).
+// until saved(form). The selects, dates and numbers of the kit report a choice with an event of their own.
 const saved = (form) => { if (form) delete form.dataset.dirty; };
-// Events of scripts count too: the selects, dates and numbers of the package send theirs that way.
 for (const ev of ["input", "change"]) document.addEventListener(ev, (e) => {
   const form = e.target.closest && e.target.closest("#page form");
   if (form && !form.hasAttribute("data-no-dirty")) form.dataset.dirty = "1";
@@ -391,6 +390,7 @@ function focusFirst(d) {
   if (d.contains(document.activeElement) && document.activeElement.matches("input, select, textarea, .pk-combo__button")) return;
   const all = [...qsa(".pk-dialog__body :is(input:not([type=hidden], [type=checkbox], [type=radio]), select, textarea)", d),
     ...qsa(".pk-dialog__body input[type=radio]:checked", d), ...qsa(".pk-dialog__body :is(input, .pk-btn)", d)];
+  qsa("textarea", d).forEach((x) => { x.setSelectionRange(0, 0); x.scrollTop = 0; });
   for (const x of all) { x.focus(); if (d.contains(document.activeElement) && !document.activeElement.matches("[data-pk-close]")) return; }
 }
 function formDialog({ title, text, tone: t = "", fields, submit, button = "Speichern", cls = "wide", extra = "", onMount, extraButtons = "" }) {
@@ -419,8 +419,8 @@ function formDialog({ title, text, tone: t = "", fields, submit, button = "Speic
 const sortsOf = (root) => qsa("table[data-table] th[aria-sort]", root).map((th) => [th.closest("table").dataset.table, th.cellIndex, th.getAttribute("aria-sort")]);
 const applySorts = (root, sorts) => sorts.forEach(([id, i, dir]) => qsa(`table[data-table="${CSS.escape(id)}"]`, root).forEach((t) => pk95ui.sort(t, i, dir)));
 // keepView runs draw, which replaces the content of root, and keeps what the person had there: the
-// keyboard focus with the cursor in a field, the opened <details data-keep> and the order of the tables. The focused control is found again by its
-// data-fk, else by its link or its data attribute (what it does).
+// keyboard focus with the cursor in a field, the opened <details data-keep> and the order of the tables.
+// The focused control is found again by its data-fk, else by its link or its data attribute (what it does).
 function keepView(root, draw) {
   const open = new Map(qsa("details[data-keep]", root).map((x) => [x.dataset.keep, x.open]));
   const ae = document.activeElement, had = ae && ae !== root && root.contains(ae);
