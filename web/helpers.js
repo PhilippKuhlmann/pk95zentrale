@@ -219,7 +219,7 @@ const pctBar = (p, title = "", limits = "") => bar(p, usageTone(p, limits), titl
 const levelBar = (p, title = "", state = "") => bar(p, state ? usageTone(p, state) : p <= 10 ? "red" : p <= 25 ? "yellow" : "", title);
 
 // pageHead: title and sub are HTML; back = [path, label].
-const pageHead = (title, sub = "", actions = "", back = null) => `<div class="pk-pagehead"><div>${back ? `<a class="pk-back" href="${esc(back[0])}" data-go>${icon("back")} ${esc(back[1])}</a>` : ""}<h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}</div>${actions ? `<div class="pk-actions">${actions}</div>` : ""}</div>`;
+const pageHead = (title, sub = "", actions = "", back = null) => `<div class="pk-pagehead"><div>${back ? `<a class="pk-back" href="${esc(back[0])}" data-go>${icon("back")} ${esc(back[1])}</a>` : ""}<h1>${title}</h1>${sub ? `<p class="pk-break--any">${sub}</p>` : ""}</div>${actions ? `<div class="pk-actions">${actions}</div>` : ""}</div>`;
 // empty says what belongs here and offers the first step (text and action are HTML).
 const empty = (title, text = "", action = "", ic = "archive") => `<div class="pk-empty">${icon(ic)}<div>${title ? `<b>${esc(title)}</b>` : ""}${text ? `<p>${text}</p>` : ""}</div>${action}</div>`;
 // callout: a note on the page (text and actions are HTML); red ones are announced.
@@ -411,17 +411,21 @@ function formDialog({ title, text, tone: t = "", fields, submit, button = "Speic
 const sortsOf = (root) => qsa("table[data-table] th[aria-sort]", root).map((th) => [th.closest("table").dataset.table, th.cellIndex, th.getAttribute("aria-sort")]);
 const applySorts = (root, sorts) => sorts.forEach(([id, i, dir]) => qsa(`table[data-table="${CSS.escape(id)}"]`, root).forEach((t) => pk95ui.sort(t, i, dir)));
 // keepView runs draw, which replaces the content of root, and keeps what the person had there: the
-// keyboard focus, the opened <details data-keep> and the order of the tables. The focused control is found again by its
+// keyboard focus with the cursor in a field, the opened <details data-keep> and the order of the tables. The focused control is found again by its
 // data-fk, else by its link or its data attribute (what it does).
 function keepView(root, draw) {
   const open = new Map(qsa("details[data-keep]", root).map((x) => [x.dataset.keep, x.open]));
   const ae = document.activeElement, had = ae && ae !== root && root.contains(ae);
   const at = had && (["data-fk", "href"].find((n) => ae.hasAttribute(n)) || ae.getAttributeNames().find((n) => n.startsWith("data-")));
   const sel = at && `[${at}="${CSS.escape(ae.getAttribute(at))}"]`, nth = at ? qsa(sel, root).indexOf(ae) : 0;
+  // selectionStart is null for fields without a text cursor (number, date, checkbox)
+  const cursor = had && typeof ae.selectionStart === "number" ? [ae.selectionStart, ae.selectionEnd, ae.selectionDirection] : null;
   const sorts = sortsOf(root);
   draw();
   applySorts(root, sorts);
   qsa("details[data-keep]", root).forEach((x) => { if (open.has(x.dataset.keep)) x.open = open.get(x.dataset.keep); });
   const n = at && qsa(sel, root)[nth];
-  if (n) n.focus({ preventScroll: true });
+  if (!n) return;
+  n.focus({ preventScroll: true });
+  if (cursor && typeof n.selectionStart === "number") n.setSelectionRange(...cursor);
 }
