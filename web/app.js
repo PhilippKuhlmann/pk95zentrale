@@ -278,9 +278,14 @@ function setName(name) {
   state.name = name || "";
   const t = qs("[data-inst]");
   if (t) { t.textContent = state.name; t.hidden = !state.name; }
-  document.title = state.name ? `${state.name} · PK95 Zentrale` : "PK95 Zentrale";
+  setTitle();
 }
-const setTitle = (t) => { document.title = `${t} · PK95 Zentrale`; };
+// setTitle names the browser tab: the app first, because a tab cuts off the end, then the page and the
+// name of this Zentrale. Without an argument the page stays the same.
+function setTitle(page = state.page) {
+  state.page = page;
+  document.title = ["PK95 Zentrale", page, state.name].filter(Boolean).join(" - ");
+}
 
 // ---------- overview polling and alert indicator ----------
 let ovTimer = null;

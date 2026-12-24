@@ -363,7 +363,7 @@ PAGES["/settings"] = async (el, token) => {
     if (!envv.name) body.name = (v.name || "").trim();
     if (!envv.public_url) body.public_url = (v.public_url || "").trim();
     await PUT("/api/settings", { general: body });
-    if (!envv.name) { setName(body.name); setTitle("Einstellungen"); }
+    if (!envv.name) setName(body.name);
     toast("Gespeichert.");
   }, "general");
   formSubmit(qs("[data-sessions]", el), async (v) => { await PUT("/api/settings", { sessions: { idle_minutes: Number(v.idle_minutes), max_hours: Number(v.max_hours) } }); toast("Gespeichert."); }, "sessions");

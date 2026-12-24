@@ -88,7 +88,7 @@ var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{index .Text 0}} · PK95 Zentrale</title>
+  <title>PK95 Zentrale - {{index .Text 0}}</title>
   <link rel="icon" href="/ui/logos/zentrale.svg" type="image/svg+xml">
   <script src="/ui/theme.js?v={{.V}}"></script>
   <link rel="stylesheet" href="/ui/fonts.css?v={{.V}}">

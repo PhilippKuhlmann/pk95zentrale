@@ -348,7 +348,7 @@ function screenPage(boardId = "") {
       cfg = n; locked = failed = "";
       for (const id of values.keys()) if (!cfg.boards.some((b) => b.id === id)) values.delete(id);
       if (cfg.theme) { root.classList.toggle("dark", cfg.theme === "dark"); root.classList.toggle("light", cfg.theme === "light"); }
-      document.title = `${cfg.name} – PK95 Zentrale`;
+      document.title = ["PK95 Zentrale", cfg.name, cfg.instance].filter(Boolean).join(" - ");
       await show(Math.max(0, i));
     } catch (e) { trouble(e); }
   };
