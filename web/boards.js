@@ -552,6 +552,8 @@ function tileDialog(b, t, submit) {
     catch (err) { showErrors(d, err); }
   };
   options();
+  const kind = isNew && qs("input[type=radio]:checked", d);
+  if (kind) kind.focus(); else focusFirst(d);
 }
 
 // ---------- the dashboards ----------

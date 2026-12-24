@@ -725,8 +725,8 @@ const dvNotes = (dv) => (dv.notes ? `<section class="pk-panel"><h2 class="pk-pan
 // ---------- service list (device overview, list view) ----------
 // One row per check: state, name, a summary line with the current values, sparkline, since. Sections
 // by monitoring mode (Überwacht / Nur Anzeige / Ausgeblendet); checked rows get a mode at once.
-const VIEW_KEY = "pk95-ckview";
-const ckViewMode = () => (lsGet(VIEW_KEY) === "cards" ? "cards" : "list");
+const viewKey = () => ckHost.store + "-ckview";
+const ckViewMode = () => (lsGet(viewKey()) === "cards" ? "cards" : "list");
 const viewSeg = (cur) => `<div class="pk-segments" role="group" aria-label="Darstellung">${[["list", "Liste", "list"], ["cards", "Kacheln", "apps"]].map(([k, l, ic]) => `<button type="button" data-ckview="${k}" data-fk="v:${k}" aria-pressed="${k === cur}">${l}</button>`).join("")}</div>`;
 const svcSel = new Map(); // device id → Set of checked check keys (kept across the 30-s refresh)
 const svcFilter = new Map(); // device id → {q, bad}

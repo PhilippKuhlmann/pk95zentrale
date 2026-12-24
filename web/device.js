@@ -108,7 +108,7 @@ PAGES["/instances/:id/devices/:dev"] = async (el, token) => {
     if (list) applySvFilter(body, f);
     qsa("[data-ckview]", body).forEach((b) => b.onclick = () => {
       if (b.getAttribute("aria-pressed") === "true") return;
-      lsSet(VIEW_KEY, b.dataset.ckview);
+      lsSet(viewKey(), b.dataset.ckview);
       drawOverview();
     });
     const q = qs("[data-svq]", body);

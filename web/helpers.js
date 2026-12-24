@@ -266,6 +266,7 @@ const confirmDialog = ({ title, text = "", button = "Löschen", tone: t = "red" 
 // The dialogs note it themselves; a form on a page (inside #page) does after its first change,
 // until saved(form).
 const saved = (form) => { if (form) delete form.dataset.dirty; };
+// Events of scripts count too: the selects, dates and numbers of the package send theirs that way.
 for (const ev of ["input", "change"]) document.addEventListener(ev, (e) => {
   const form = e.target.closest && e.target.closest("#page form");
   if (form && !form.hasAttribute("data-no-dirty")) form.dataset.dirty = "1";
@@ -385,6 +386,13 @@ async function run(btn, fn, okText) {
 
 // formDialog opens a dialog with fields; submit(values, dialog) may throw (the errors are shown and
 // the dialog stays) or return false to keep it open. text and extra are HTML.
+// focusFirst starts in the first field of a dialog: one to type in, else the chosen option.
+function focusFirst(d) {
+  if (d.contains(document.activeElement) && document.activeElement.matches("input, select, textarea, .pk-combo__button")) return;
+  const all = [...qsa(".pk-dialog__body :is(input:not([type=hidden], [type=checkbox], [type=radio]), select, textarea)", d),
+    ...qsa(".pk-dialog__body input[type=radio]:checked", d), ...qsa(".pk-dialog__body :is(input, .pk-btn)", d)];
+  for (const x of all) { x.focus(); if (d.contains(document.activeElement) && !document.activeElement.matches("[data-pk-close]")) return; }
+}
 function formDialog({ title, text, tone: t = "", fields, submit, button = "Speichern", cls = "wide", extra = "", onMount, extraButtons = "" }) {
   const d = openDialog(`<form method="dialog" novalidate>${dialogHTML({
     title,
@@ -400,9 +408,9 @@ function formDialog({ title, text, tone: t = "", fields, submit, button = "Speic
       if (r !== false) d.close();
     } catch (err) { showErrors(d, err); }
   };
-  const first = qs(".pk-dialog__body :is(input:not([type=hidden], [type=checkbox], [type=radio]), select, textarea)", d);
-  if (first) first.focus();
   if (onMount) onMount(d);
+  focusFirst(d);
+  setTimeout(() => { if (d.open) focusFirst(d); }); // the kit moves a file field into its frame, which takes the focus away
   return d;
 }
 

@@ -187,7 +187,7 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
     for (const [v, cls, l] of [[thr.warn, "warn", "Warnung"], [thr.crit, "crit", "Kritisch"]]) {
       if (!isNum(v)) continue;
       const y = Y(v); // the label sits at the left (the recent values are at the right), inside the band
-      s += `<line class="mo-chart__limit mo-${cls}" x1="${PL}" x2="${W - PR}" y1="${f1(y)}" y2="${f1(y)}"/><text class="mo-chart__limitname" x="${PL + 6}" y="${f1(Math.max(PT + 10, Math.min(PT + ih - 3, thr.below ? y + 13 : y - 5)))}">${esc(l)} ${thr.below ? "≤" : "≥"} ${esc(fmtVal(v, unit))}</text>`;
+      s += `<line class="mo-chart__limit mo-${cls}" x1="${PL}" x2="${W - PR}" y1="${f1(y)}" y2="${f1(y)}"/><text class="mo-chart__limitname" ${cls === "crit" ? `x="${W - PR - 6}" text-anchor="end"` : `x="${PL + 6}"`} y="${f1(Math.max(PT + 10, Math.min(PT + ih - 3, thr.below ? y + 13 : y - 5)))}">${esc(l)} ${thr.below ? "≤" : "≥"} ${esc(fmtVal(v, unit))}</text>`;
     }
   }
   if (isNum(nowAt) && nowAt > from && nowAt < to) { const x = f1(X(nowAt)); s += `<line class="mo-chart__now" x1="${x}" x2="${x}" y1="${PT}" y2="${PT + ih}"/>`; }

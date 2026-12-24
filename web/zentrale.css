@@ -48,6 +48,13 @@ tr[data-href] { cursor: pointer; }
 .ze-page > :empty { display: none; }
 .ze-page > .pk-tabs { justify-self: start; }
 .ze-card .pk-bar { flex: none; }
+/* the name of the Zentrale in the bar gives way; a phone has no room for it */
+.pk-topbar .ze-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-topbar > div:first-child { flex: 0 1 auto; }
+.pk-topbar > div:last-child { flex: none; }
+.pk-topbar .pk-brand { flex: none; }
+.ze-name[hidden] { display: none; }
+@media (max-width: 639px) { .pk-topbar .ze-name { display: none; } }
 .ze-group > h2 { min-width: 0; overflow-wrap: anywhere; }
 .ze-group > a { flex: none; }
 .pk-table .pk-tag { white-space: normal; overflow-wrap: anywhere; }
