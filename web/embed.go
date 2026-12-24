@@ -3,8 +3,8 @@ package web
 
 import "embed"
 
-// FS contains index.html, app.js, boards.js, checks.js, charts.js, device.js, style.css, theme.js, the logo, the fonts and the
-// drawings of the login page.
+// FS contains the web UI: ui is an unchanged copy of the PK95 Design package, everything else is
+// ours. helpers.js, checks.js, charts.js and checks.css are shared with PK95 Monitoring.
 //
-//go:embed index.html app.js boards.js checks.js charts.js device.js style.css theme.js logo.svg fonts plans
+//go:embed index.html helpers.js app.js pages.js settings.js boards.js checks.js charts.js device.js checks.css zentrale.css ui
 var FS embed.FS

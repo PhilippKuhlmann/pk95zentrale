@@ -1,12 +1,13 @@
+// Charts over time of the web UI: drawn with the classes and colours of PK95 Design. pk95ui.chart
+// has no time axis, zoom, limits, forecast or min/max band, so they are drawn here (see DESIGN.md).
+// PK95 Zentrale has the same file: keep them identical.
 "use strict";
-// Charts, the tab "Alle Diagramme" and the time window, copied from PK95 Monitoring (web/app.js) – keep in
-// sync. The names of the metrics are in boards.js.
 
-// ---------- charts (hand-written SVG) ----------
+// ---------- scales ----------
 const RANGES = [["1h", "1 Std."], ["6h", "6 Std."], ["24h", "24 Std."], ["7d", "7 Tage"], ["30d", "30 Tage"], ["1y", "1 Jahr"]];
 const RANGE_SECS = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000, "1y": 31536000 };
 const DEFAULT_SERIES = ["cpu.usage", "mem.usage", "disk.usage", "swap.usage", "net.rx", "net.tx", "if.rx", "if.tx", "storage.usage", "ping.rtt", "ping.loss", "http.time", "tcp.time", "dns.time", "cert.days", "ups.battery", "ups.load", "ups.runtime", "ups.power", "poe.power", "poe.usage", "printer.toner", "temp", "custom"];
-const N_COLORS = 6;
+const N_COLORS = 4; // more series repeat the colours with another stroke, see .mo-s0 in checks.css
 const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 // defaultSelection picks the usual suspects; for many instances (switch ports, guests) only the busiest.
@@ -122,14 +123,17 @@ function avgOf(x, unit) {
 // avgHTML is the average for the legend.
 function avgHTML(x, unit) {
   const v = avgOf(x, unit);
-  return v === null ? "" : ` <span class="muted" title="Durchschnitt im gezeigten Zeitraum">Ø ${esc(fmtVal(v, unit))}</span>`;
+  return v === null ? "" : ` <span class="pk-muted" data-pk-tip="Durchschnitt im gezeigten Zeitraum">Ø ${esc(fmtVal(v, unit))}</span>`;
 }
 // A chart with more averages than this shows them in the legend only: more lines would hide the values.
 const MAX_AVG_LINES = 3;
 
 // chartCls is the colour class of series i of a chart; a series with dash (a total next to the
-// used value) is a gray dashed line, a trend (forecast) an amber dashed one; cls sets another class.
-const chartCls = (list, i) => (list[i] && list[i].cls ? list[i].cls : list[i] && list[i].trend ? "st" : list[i] && list[i].dash ? "sd" : `s${i % N_COLORS}`);
+// used value) is a gray dashed line, a trend (forecast) a yellow dashed one; cls sets another class.
+const chartCls = (list, i) => (list[i] && list[i].cls ? list[i].cls : list[i] && list[i].trend ? "mo-strend" : list[i] && list[i].dash ? "mo-stotal"
+  : `mo-s${i % N_COLORS}${i >= 2 * N_COLORS ? " mo-dots" : i >= N_COLORS ? " mo-dashes" : ""}`);
+// legendHTML: items [{cls, html}] as the legend of a chart.
+const legendHTML = (items) => `<ul class="pk-legend">${items.map((x) => `<li class="${x.cls}"><span>${x.html}</span></li>`).join("")}</ul>`;
 // drawChart renders one chart (several series of one metric) into box and binds the hover crosshair.
 // Series points: [ts, avg, min, max]; null avg or a jump in time is drawn as a gap. A trend series
 // (trend: true, dash: true) is one straight line into the future: to is then later than now, and
@@ -138,7 +142,7 @@ const chartCls = (list, i) => (list[i] && list[i].cls ? list[i].cls : list[i] &&
 // "+" zooms in around the selected point. thr {warn, crit, below, h} draws the limits of a threshold
 // as lines with the bands beyond them shaded (threshold preview); h overrides the height.
 function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
-  const W = Math.max(280, Math.round(box.clientWidth || 600)), H = thr && thr.h ? thr.h : box.closest(".chart-panel.wide") ? 400 : W < 520 ? 190 : 230;
+  const W = Math.max(280, Math.round(box.clientWidth || 600)), H = thr && thr.h ? thr.h : box.closest(".mo-wide") ? 400 : W < 520 ? 190 : 230;
   const PL = 62, PR = 12, PT = 10, PB = 24;
   const iw = W - PL - PR, ih = H - PT - PB;
   const pts = list.map((s) => (s.points || []).filter((p) => p && isNum(p[0])).sort((a, b) => a[0] - b[0]));
@@ -165,28 +169,28 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
   const Y = (v) => PT + ih - ((v - y0) / (y1 - y0)) * ih;
   const f1 = (n) => n.toFixed(1);
   const gapAfter = Math.max((step || 60) * 2.5, 1);
-  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" aria-hidden="true">`;
+  let s = `<svg class="mo-chart" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" aria-hidden="true">`;
   const tStep = ticks[1] - ticks[0], tMax = Math.max(Math.abs(y0), Math.abs(y1));
-  ticks.forEach((v) => { const y = f1(Y(v)); s += `<line class="gl" x1="${PL}" x2="${W - PR}" y1="${y}" y2="${y}"/><text class="ax" x="${PL - 6}" y="${(+y + 3.5).toFixed(1)}" text-anchor="end">${esc(fmtAxis(v, unit, tStep, tMax))}</text>`; });
+  ticks.forEach((v) => { const y = f1(Y(v)); s += `<line class="pk-chart__grid" x1="${PL}" x2="${W - PR}" y1="${y}" y2="${y}"/><text x="${PL - 6}" y="${(+y + 3.5).toFixed(1)}" text-anchor="end">${esc(fmtAxis(v, unit, tStep, tMax))}</text>`; });
   const tt = timeTicks(from, to, Math.max(2, Math.floor(iw / 84)));
   tt.ticks.forEach((t) => {
     const x = X(t);
     if (x < PL - 0.5 || x > W - PR + 0.5) return;
-    s += `<line class="gl gx" x1="${f1(x)}" x2="${f1(x)}" y1="${PT}" y2="${PT + ih}"/><text class="ax" x="${f1(Math.min(Math.max(x, PL + 14), W - PR - 14))}" y="${H - 6}" text-anchor="middle">${esc(timeLabel(t, tt.st, to - from))}</text>`;
+    s += `<line class="mo-chart__time" x1="${f1(x)}" x2="${f1(x)}" y1="${PT}" y2="${PT + ih}"/><text x="${f1(Math.min(Math.max(x, PL + 14), W - PR - 14))}" y="${H - 6}" text-anchor="middle">${esc(timeLabel(t, tt.st, to - from))}</text>`;
   });
   if (lims.length) {
     const yc = (v) => Math.max(PT, Math.min(PT + ih, Y(v)));
-    const zone = (a, b, cls) => { const ya = yc(a), yb = yc(b); if (Math.abs(ya - yb) > 0.5) s += `<rect class="tz ${cls}" x="${PL}" y="${f1(Math.min(ya, yb))}" width="${iw}" height="${f1(Math.abs(ya - yb))}"/>`; };
+    const zone = (a, b, cls) => { const ya = yc(a), yb = yc(b); if (Math.abs(ya - yb) > 0.5) s += `<rect class="mo-chart__zone mo-${cls}" x="${PL}" y="${f1(Math.min(ya, yb))}" width="${iw}" height="${f1(Math.abs(ya - yb))}"/>`; };
     const edge = thr.below ? y0 : y1;
     if (isNum(thr.crit)) zone(thr.crit, edge, "crit");
     if (isNum(thr.warn)) zone(thr.warn, isNum(thr.crit) ? thr.crit : edge, "warn");
     for (const [v, cls, l] of [[thr.warn, "warn", "Warnung"], [thr.crit, "crit", "Kritisch"]]) {
       if (!isNum(v)) continue;
       const y = Y(v); // the label sits at the left (the recent values are at the right), inside the band
-      s += `<line class="tl ${cls}" x1="${PL}" x2="${W - PR}" y1="${f1(y)}" y2="${f1(y)}"/><text class="tlt ${cls}" x="${PL + 6}" y="${f1(Math.max(PT + 10, Math.min(PT + ih - 3, thr.below ? y + 13 : y - 5)))}">${esc(l)} ${thr.below ? "≤" : "≥"} ${esc(fmtVal(v, unit))}</text>`;
+      s += `<line class="mo-chart__limit mo-${cls}" x1="${PL}" x2="${W - PR}" y1="${f1(y)}" y2="${f1(y)}"/><text class="mo-chart__limitname" x="${PL + 6}" y="${f1(Math.max(PT + 10, Math.min(PT + ih - 3, thr.below ? y + 13 : y - 5)))}">${esc(l)} ${thr.below ? "≤" : "≥"} ${esc(fmtVal(v, unit))}</text>`;
     }
   }
-  if (isNum(nowAt) && nowAt > from && nowAt < to) { const x = f1(X(nowAt)); s += `<line class="nowl" x1="${x}" x2="${x}" y1="${PT}" y2="${PT + ih}"/>`; }
+  if (isNum(nowAt) && nowAt > from && nowAt < to) { const x = f1(X(nowAt)); s += `<line class="mo-chart__now" x1="${x}" x2="${x}" y1="${PT}" y2="${PT + ih}"/>`; }
   const clip = capped ? "cp-" + rid() : "";
   if (clip) s += `<clipPath id="${clip}"><rect x="${PL}" y="${PT}" width="${iw}" height="${ih}"/></clipPath><g clip-path="url(#${clip})">`;
   pts.forEach((ps, i) => {
@@ -204,10 +208,10 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
       const band = !dash && g.some((p) => isNum(p[2]) && isNum(p[3]) && p[2] !== p[3]);
       if (band && g.length > 1) {
         const up = g.map((p) => `${f1(X(p[0]))},${f1(Y(isNum(p[3]) ? p[3] : p[1]))}`), dn = g.slice().reverse().map((p) => `${f1(X(p[0]))},${f1(Y(isNum(p[2]) ? p[2] : p[1]))}`);
-        s += `<polygon class="bd ${c}" points="${up.concat(dn).join(" ")}"/>`;
+        s += `<polygon class="mo-chart__band ${c}" points="${up.concat(dn).join(" ")}"/>`;
       }
-      if (g.length === 1) s += `<circle class="dt ${c}" cx="${f1(X(g[0][0]))}" cy="${f1(Y(g[0][1]))}" r="2"/>`;
-      else s += `<path class="ln ${c}${dash ? " dash" : ""}" d="M${g.map((p) => `${f1(X(p[0]))} ${f1(Y(p[1]))}`).join("L")}"/>`;
+      if (g.length === 1) s += `<circle class="mo-chart__point ${c}" cx="${f1(X(g[0][0]))}" cy="${f1(Y(g[0][1]))}" r="2"/>`;
+      else s += `<path class="pk-chart__line ${c}" d="M${g.map((p) => `${f1(X(p[0]))} ${f1(Y(p[1]))}`).join("L")}"/>`;
     });
   });
   if (clip) s += "</g>";
@@ -215,12 +219,12 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
   const avgs = thr ? [] : list.map((x, i) => [avgOf(x, unit), i]).filter(([v]) => v !== null);
   if (avgs.length <= MAX_AVG_LINES) avgs.forEach(([v, i]) => {
     if (!pts[i].some((p) => isNum(p[1]) && Math.abs(Y(p[1]) - Y(v)) > 2)) return; // a steady value: the line would only lie on it
-    const y = f1(Y(v)); s += `<line class="avl ${chartCls(list, i)}" x1="${PL}" x2="${f1(X(isNum(nowAt) ? Math.min(to, nowAt) : to))}" y1="${y}" y2="${y}"/>`;
+    const y = f1(Y(v)); s += `<line class="mo-chart__avg ${chartCls(list, i)}" x1="${PL}" x2="${f1(X(isNum(nowAt) ? Math.min(to, nowAt) : to))}" y1="${y}" y2="${y}"/>`;
   });
   box.dataset.cut = capped ? y1 : "";
-  s += `<rect class="zsel" data-zsel x="0" y="${PT}" width="0" height="${ih}" visibility="hidden"/><line class="xh" data-xh x1="-10" x2="-10" y1="${PT}" y2="${PT + ih}" visibility="hidden"/><g data-dots${clip ? ` clip-path="url(#${clip})"` : ""}></g></svg><div class="chart-tip" hidden></div>`;
+  s += `<rect class="mo-chart__mark" data-zsel x="0" y="${PT}" width="0" height="${ih}" visibility="hidden"/><line class="mo-chart__cross" data-xh x1="-10" x2="-10" y1="${PT}" y2="${PT + ih}" visibility="hidden"/><g data-dots${clip ? ` clip-path="url(#${clip})"` : ""}></g></svg><div class="mo-chart__tip" hidden></div>`;
   box.innerHTML = s;
-  const svg = qs("svg", box), tip = qs(".chart-tip", box), xh = qs("[data-xh]", box), dots = qs("[data-dots]", box), zsel = qs("[data-zsel]", box);
+  const svg = qs("svg", box), tip = qs(".mo-chart__tip", box), xh = qs("[data-xh]", box), dots = qs("[data-dots]", box), zsel = qs("[data-zsel]", box);
   let cur = null, drag = null;
   const tLast = isNum(nowAt) ? Math.min(to, nowAt) : to; // no zooming into a forecast
   const svgX = (e) => { const r = svg.getBoundingClientRect(); return ((e.clientX - r.left) * W) / r.width; };
@@ -245,12 +249,12 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
     cur = at;
     const x = X(at);
     xh.setAttribute("x1", f1(x)); xh.setAttribute("x2", f1(x)); xh.setAttribute("visibility", "visible");
-    dots.innerHTML = rows.map((r) => `<circle class="pt ${chartCls(list, r.i)}" cx="${f1(X(r.p[0]))}" cy="${f1(Y(r.p[1]))}" r="3.5"/>`).join("");
+    dots.innerHTML = rows.map((r) => `<circle class="mo-chart__at ${chartCls(list, r.i)}" cx="${f1(X(r.p[0]))}" cy="${f1(Y(r.p[1]))}" r="3.5"/>`).join("");
     const shown = rows.slice().sort((a, b) => b.p[1] - a.p[1]);
-    tip.innerHTML = `<div class="tt-time">${esc(fmtTime(at, true))}</div>` + shown.slice(0, 12).map((r) => {
+    tip.innerHTML = `<b>${esc(fmtTime(at, true))}</b>` + shown.slice(0, 12).map((r) => {
       const sr = list[r.i], mm = isNum(r.p[2]) && isNum(r.p[3]) && r.p[2] !== r.p[3];
-      return `<div class="tt-row"><i class="sw ${chartCls(list, r.i)}"></i><span class="tt-l">${esc(sr.label || sr.instance || metricLabel(sr.name))}</span><span class="v">${esc(fmtVal(r.p[1], unit))}</span></div>${mm ? `<div class="tt-sub">${esc(fmtVal(r.p[2], unit))} … ${esc(fmtVal(r.p[3], unit))}</div>` : ""}`;
-    }).join("") + (shown.length > 12 ? `<div class="tt-sub">und ${shown.length - 12} weitere</div>` : "");
+      return `<div class="mo-chart__row"><i class="mo-swatch ${chartCls(list, r.i)}"></i><span>${esc(sr.label || sr.instance || metricLabel(sr.name))}</span><b>${esc(fmtVal(r.p[1], unit))}</b></div>${mm ? `<small>${esc(fmtVal(r.p[2], unit))} … ${esc(fmtVal(r.p[3], unit))}</small>` : ""}`;
+    }).join("") + (shown.length > 12 ? `<small>und ${shown.length - 12} weitere</small>` : "");
     tip.hidden = false;
     placeTip(x);
   };
@@ -260,7 +264,7 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
     const a = Math.min(drag.t0, drag.t1), b = Math.max(drag.t0, drag.t1);
     zsel.setAttribute("x", f1(X(a))); zsel.setAttribute("width", f1(X(b) - X(a))); zsel.setAttribute("visibility", "visible");
     xh.setAttribute("visibility", "hidden"); dots.innerHTML = "";
-    tip.innerHTML = `<div class="tt-time">${esc(fmtTime(a, true))} bis ${esc(fmtTime(b, true))}</div><div class="tt-hint">Loslassen zum Vergrößern</div>`;
+    tip.innerHTML = `<b>${esc(fmtTime(a, true))} bis ${esc(fmtTime(b, true))}</b><small>Loslassen zum Vergrößern</small>`;
     tip.hidden = false;
     placeTip(X(drag.t1));
   };
@@ -273,7 +277,7 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
   });
   svg.addEventListener("pointerleave", () => { if (!drag) hide(); });
   if (win) {
-    svg.classList.add("zoomable");
+    svg.classList.add("mo-chart--zoom");
     svg.addEventListener("pointerdown", (e) => {
       const x = svgX(e);
       if (e.button !== 0 || e.pointerType === "touch" || x < PL || x > W - PR) return; // touch scrolls the page
@@ -301,28 +305,51 @@ function drawChart(box, list, unit, from, to, step, nowAt, win, thr) {
   };
   box.onfocus = () => show(cur ?? to);
   box.onblur = hide;
+  const table = box.nextElementSibling;
+  if (table && table.matches("[data-chart-table]")) bindChartTable(table, list, unit);
+}
+
+// ---------- the exact values as a table ----------
+// openTables: the charts (by their first metric) whose table is open, kept when the charts reload.
+const openTables = new Set();
+const chartTableHTML = (key, label) => `<details data-chart-table="${esc(key)}"${openTables.has(key) ? " open" : ""}><summary>Als Tabelle zeigen</summary><div class="pk-tablewrap" tabindex="0" role="region" aria-label="${esc(label)} als Tabelle"></div></details>`;
+// bindChartTable fills the table when it is open: one row per time (newest first), one column per series.
+function bindChartTable(details, list, unit) {
+  const fill = () => {
+    if (!details.open) return;
+    const cols = list.filter((x) => !x.trend), at = new Map();
+    cols.forEach((x, i) => (x.points || []).forEach((p) => {
+      if (!p || !isNum(p[0]) || !isNum(p[1])) return;
+      if (!at.has(p[0])) at.set(p[0], []);
+      at.get(p[0])[i] = p[1];
+    }));
+    qs(".pk-tablewrap", details).innerHTML = `<table class="pk-table"><thead><tr><th>Zeit</th>${cols.map((x) => `<th class="pk-table__num">${esc(x.label || x.instance || metricLabel(x.name))}</th>`).join("")}</tr></thead><tbody>${[...at].sort((a, b) => b[0] - a[0]).map(([t, vs]) =>
+      `<tr><td class="pk-nowrap">${esc(fmtTime(t, true))}</td>${cols.map((_, i) => `<td class="pk-table__num">${isNum(vs[i]) ? esc(fmtVal(vs[i], unit)) : "keine Daten"}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  };
+  details.ontoggle = () => { if (details.open) openTables.add(details.dataset.chartTable); else openTables.delete(details.dataset.chartTable); fill(); };
+  fill();
 }
 
 // ---------- charts over the full width ----------
 // Where two charts fit side by side, each has a button that gives it the full width and more height.
 // The choice is remembered per metric (its first name), so the next switch port opens the same way.
-const CHART_MIN_W = 540; // the column width of .charts in style.css
-const wideCharts = () => { try { const l = JSON.parse(lsGet("pk95zen-wide") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+const CHART_MIN_W = 540; // the column width of .mo-charts in checks.css
+const wideCharts = () => { try { const l = JSON.parse(lsGet("pk95mon-wide") || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
 const canWiden = (charts, n) => n > 1 && charts.clientWidth >= 2 * CHART_MIN_W + (parseFloat(getComputedStyle(charts).columnGap) || 0);
 // chartPanelHTML is one chart panel: title, metric names, the button (can: see canWiden), legend, chart box.
 function chartPanelHTML({ title, names, legend, aria, i, can }) {
   const wide = can && wideCharts().includes(names[0]), l = wide ? "Verkleinern" : "Auf volle Breite vergrößern";
-  return `<div class="panel chart-panel${wide ? " wide" : ""}"><div class="panel-head"><div class="panel-title">${esc(title)}</div><div class="flex"><span class="muted small mono">${esc(names.join(" · "))}</span>${can ? `<button class="ib sm-ib" type="button" data-wide="${esc(names[0])}" title="${l}" aria-label="${esc(`${title}: ${l}`)}">${icon(wide ? "reduce" : "enlarge")}</button>` : ""}</div></div>${legend}
-        <div class="chart-box" tabindex="0" role="img" aria-label="${esc(aria)}" data-chart="${i}"></div></div>`;
+  return `<section class="pk-panel pk-stack pk-chart pk-chart--lines${wide ? " mo-wide" : ""}" data-chart-panel><div class="pk-panel__head"><h2 class="pk-panel__title">${esc(title)}</h2>${can ? `<button class="pk-iconbtn" type="button" data-wide="${esc(names[0])}" data-pk-tip="${l}" aria-label="${esc(`${title}: ${l}`)}">${icon(wide ? "reduce" : "enlarge")}</button>` : ""}</div>${legend}
+    <div class="mo-chartbox" tabindex="0" role="img" aria-label="${esc(aria)}" data-chart="${i}"></div>${chartTableHTML(names[0], title)}</section>`;
 }
 // bindWide binds the buttons; redraw draws all charts again.
 function bindWide(charts, redraw) {
   qsa("[data-wide]", charts).forEach((b) => b.onclick = () => {
     const k = b.dataset.wide, l = wideCharts();
-    lsSet("pk95zen-wide", JSON.stringify(l.includes(k) ? l.filter((x) => x !== k) : [...l, k]));
+    lsSet("pk95mon-wide", JSON.stringify(l.includes(k) ? l.filter((x) => x !== k) : [...l, k]));
     redraw();
     const n = qs(`[data-wide="${CSS.escape(k)}"]`, charts);
-    if (n) { n.focus({ preventScroll: true }); n.closest(".chart-panel").scrollIntoView({ block: "nearest" }); }
+    if (n) { n.focus({ preventScroll: true }); n.closest("[data-chart-panel]").scrollIntoView({ block: "nearest" }); }
   });
 }
 
@@ -331,9 +358,9 @@ function bindWide(charts, redraw) {
 // metricWindow in internal/api/devices.go).
 const MIN_WIN = 600, MAX_WIN = 400 * 86400;
 // rangeBarHTML: the preset ranges, "Zeitraum …" and – while zoomed – earlier, later, zoom out, back.
-const rangeBarHTML = (range) => `<div class="seg" role="group" aria-label="Zeitraum">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}</div>
-  <button class="btn gray sm" type="button" data-win-pick aria-pressed="false" title="Von und bis selbst wählen – oder im Diagramm mit der Maus einen Ausschnitt markieren">${icon("calendar")} Zeitraum …</button>
-  <span class="zoom-ctl" data-zoom hidden><button class="ib" type="button" data-win-move="-1" title="Früher" aria-label="Früher">${icon("chevron-left")}</button><button class="ib" type="button" data-win-move="1" title="Später" aria-label="Später">${icon("chevron-right")}</button><button class="btn gray sm" type="button" data-win-out title="Doppelter Zeitraum (oder Doppelklick ins Diagramm)">${icon("zoom-out")} Herauszoomen</button><button class="btn gray sm" type="button" data-win-back>${icon("back")} Zurück</button></span>`;
+const rangeBarHTML = (range) => `<div class="pk-segments" role="group" aria-label="Zeitraum">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}</div>
+  <button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-win-pick aria-pressed="false" data-pk-tip="Von und bis selbst wählen – oder im Diagramm mit der Maus einen Ausschnitt markieren">${icon("calendar")} Zeitraum …</button>
+  <span class="pk-actions" data-zoom hidden><button class="pk-iconbtn" type="button" data-win-move="-1" ${tip("Früher")}>${icon("chevron-left")}</button><button class="pk-iconbtn" type="button" data-win-move="1" ${tip("Später")}>${icon("chevron-right")}</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-win-out data-pk-tip="Doppelter Zeitraum (oder Doppelklick ins Diagramm)">${icon("zoom-out")} Herauszoomen</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-win-back>${icon("back")} Zurück</button></span>`;
 
 // chartWindow binds the controls of rangeBarHTML in bar and keeps the time window of a chart page:
 // a preset range (w.win null, the charts follow now) or a window of the user's own {from, to} –
@@ -371,7 +398,7 @@ function chartWindow(bar, range, changed, onPreset) {
   qs("[data-win-pick]", bar).onclick = () => {
     const c = w.cur();
     formDialog({
-      title: "Zeitraum wählen", ic: "calendar", button: "Anzeigen", cls: "",
+      title: "Zeitraum wählen", button: "Anzeigen", cls: "",
       text: "Von wann bis wann die Diagramme reichen. Einen Ausschnitt kannst du auch direkt im Diagramm mit der Maus markieren.",
       fields: [{ name: "from", label: "Von", type: "datetime-local", value: localInput(c.from) }, { name: "to", label: "Bis", type: "datetime-local", value: localInput(c.to) }],
       submit: (v) => {
@@ -396,13 +423,13 @@ function chartWindow(bar, range, changed, onPreset) {
 async function chartsTab(box, dv, st, alive, att = []) {
   box.innerHTML = loadingPanel();
   const srcs = [{ dev: dv.id, prefix: "", st }, ...att.map((a) => ({ dev: a.device.id, prefix: attLabel(a.device, dv), st: a.status || {} }))];
-  const res = await Promise.all(srcs.map((x, i) => GET(`${devAPI(x.dev)}/series`).catch((e) => { if (i === 0) throw e; return { series: [] }; })));
+  const res = await Promise.all(srcs.map((x, i) => GET(`${ckHost.api(x.dev)}/series`).catch((e) => { if (i === 0) throw e; return { series: [] }; })));
   if (!alive()) return;
   const series = [], names = {};
   srcs.forEach((src, i) => {
-    const nm = new Map((src.st.checks || []).map((c) => [c.key, c.name]));
-    const list = (res[i].series || []).map((x) => ({ ...x, uid: `${src.dev}:${x.id}`, dev: src.dev, prefix: src.prefix, own: i === 0, gk: `${src.dev}|${x.check_key || ""}` }));
-    list.forEach((x) => { names[x.gk] = (src.prefix ? src.prefix + " · " : "") + (nm.get(x.check_key) || x.check_key || "Weitere"); });
+    const nm = Object.fromEntries((src.st.checks || []).map((c) => [c.key, c.name]));
+    const list = (res[i].series || []).filter((x) => ownCheck(i === 0 ? dv.type : (att[i - 1].device || {}).type, x.check_key || "")).map((x) => ({ ...x, uid: `${src.dev}:${x.id}`, dev: src.dev, prefix: src.prefix, own: i === 0, gk: `${src.dev}|${x.check_key || ""}` }));
+    list.forEach((x) => { names[x.gk] = (src.prefix ? src.prefix + " · " : "") + (nm[x.check_key] || x.check_key || "Weitere"); });
     list.sort((a, b) => String(names[a.gk]).localeCompare(String(names[b.gk]), "de", { numeric: true }) || metricLabel(a.name).localeCompare(metricLabel(b.name), "de") || String(a.instance).localeCompare(String(b.instance), "de", { numeric: true }));
     series.push(...list);
   });
@@ -412,21 +439,20 @@ async function chartsTab(box, dv, st, alive, att = []) {
   }
   const byUid = new Map(series.map((x) => [x.uid, x]));
   const skey = (x) => (x.own ? "" : "@" + x.dev + "|") + x.name + "|" + (x.instance || "");
-  const selKey = `pk95zen-series:${view.inst}:${dv.id}`;
+  const selKey = "pk95mon-series:" + dv.id;
   let sel;
   try { const saved = JSON.parse(lsGet(selKey) || "null"); if (Array.isArray(saved)) sel = new Set(series.filter((x) => saved.includes(skey(x))).map((x) => x.uid)); } catch (e) { /* ignore */ }
   if (!sel || !sel.size) sel = defaultSelection(series);
-  const range = RANGES.some(([k]) => k === lsGet("pk95zen-range")) ? lsGet("pk95zen-range") : "24h";
+  const range = RANGES.some(([k]) => k === lsGet("pk95mon-range")) ? lsGet("pk95mon-range") : "24h";
   const groups = groupBy(series, (x) => x.gk);
-  box.innerHTML = `<div class="chart-bar">${rangeBarHTML(range)}
-      <span class="muted small" data-ch-info></span></div>
-    <details class="panel sp" data-sp><summary><span class="sp-title">${icon("list")} Werte auswählen</span><span class="muted small" data-sp-count></span>${icon("chevron-down", "sp-chev")}</summary>
-      <div class="sp-groups">${groups.map(([k, list]) => `<div class="sp-group"><b>${esc(names[k] || "Weitere")}</b>${list.map((x) => `<label class="check"><input type="checkbox" data-sid="${esc(x.uid)}" ${sel.has(x.uid) ? "checked" : ""}><span>${esc(metricLabel(x.name))}${x.instance ? ` <span class="muted">${esc(x.instance)}</span>` : ""}</span></label>`).join("")}</div>`).join("")}</div>
-      <div class="flex mt"><button class="btn gray sm" type="button" data-sp-def>Standardauswahl</button><button class="btn gray sm" type="button" data-sp-none>Keine</button></div></details>
-    <div class="charts" data-charts></div>`;
+  box.innerHTML = `<div class="pk-actions" data-chart-bar>${rangeBarHTML(range)}<span class="pk-muted pk-small" data-ch-info></span></div>
+    <details class="pk-panel mo-fold" data-sp><summary>${icon("list")}<b>Werte auswählen</b><span class="pk-muted pk-small" data-sp-count></span></summary>
+      <div class="pk-stack"><div class="pk-grid pk-grid--s mo-picker">${groups.map(([k, list]) => `<fieldset class="pk-group"><legend class="pk-label">${esc(names[k] || "Weitere")}</legend>${list.map((x) => `<label class="pk-check"><input type="checkbox" data-sid="${esc(x.uid)}" ${sel.has(x.uid) ? "checked" : ""}><span>${esc(metricLabel(x.name))}${x.instance ? ` <span class="pk-muted">${esc(x.instance)}</span>` : ""}</span></label>`).join("")}</fieldset>`).join("")}</div>
+      <div class="pk-actions"><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-sp-def>Standardauswahl</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-sp-none>Keine</button></div></div></details>
+    <div class="mo-charts" data-charts></div>`;
   const charts = qs("[data-charts]", box);
   let cache = null, loadTimer = null, loadSeq = 0;
-  const win = chartWindow(qs(".chart-bar", box), range, () => load().catch(toastErr), (k) => lsSet("pk95zen-range", k));
+  const win = chartWindow(qs("[data-chart-bar]", box), range, () => load().catch(toastErr), (k) => lsSet("pk95mon-range", k));
   const count = () => { qs("[data-sp-count]", box).textContent = `${sel.size} von ${series.length}`; };
   const save = () => { lsSet(selKey, JSON.stringify(series.filter((x) => sel.has(x.uid)).map(skey))); };
   const drawCharts = () => {
@@ -443,7 +469,8 @@ async function chartsTab(box, dv, st, alive, att = []) {
       const [n, unit] = k.split("|");
       list.sort((a, b) => (a.label !== undefined) - (b.label !== undefined) || String(lbl(a)).localeCompare(String(lbl(b)), "de", { numeric: true }));
       const last = (x) => { for (let i = (x.points || []).length - 1; i >= 0; i--) if (isNum(x.points[i][1])) return x.points[i][1]; return null; };
-      const legend = list.length > 1 || list[0].instance || list[0].label ? `<div class="legend">${list.map((x, i) => `<span><i class="sw s${i % N_COLORS}"></i>${esc(lbl(x))} <b>${esc(fmtVal(last(x), unit))}</b>${avgHTML(x, unit)}</span>`).join("")}</div>` : `<div class="legend"><span>zuletzt <b>${esc(fmtVal(last(list[0]), unit))}</b>${avgHTML(list[0], unit)}</span></div>`;
+      const legend = legendHTML(list.length > 1 || list[0].instance || list[0].label ? list.map((x, i) => ({ cls: chartCls(list, i), html: `${esc(lbl(x))} <b>${esc(fmtVal(last(x), unit))}</b>${avgHTML(x, unit)}` }))
+        : [{ cls: chartCls(list, 0), html: `zuletzt <b>${esc(fmtVal(last(list[0]), unit))}</b>${avgHTML(list[0], unit)}` }]);
       return chartPanelHTML({ title: metricLabel(n), names: [n], legend, i: gi, can,
         aria: `Diagramm ${metricLabel(n)}, ${list.length} ${list.length === 1 ? "Reihe" : "Reihen"} – mit den Pfeiltasten durch die Werte gehen, mit + und − zoomen` });
     }).join("");
@@ -453,7 +480,7 @@ async function chartsTab(box, dv, st, alive, att = []) {
   const load = async () => {
     const chosen = series.filter((x) => sel.has(x.uid));
     if (!chosen.length) { cache = null; charts.innerHTML = empty("Keine Werte ausgewählt", "Oben unter „Werte auswählen“ ankreuzen, was du sehen möchtest.", "", "chart"); return; }
-    charts.classList.add("loading");
+    charts.setAttribute("aria-busy", "true");
     const seq = ++loadSeq;
     try {
       // The API answers at most MAX_CHART_SERIES series of one device per request; larger selections are split.
@@ -461,13 +488,13 @@ async function chartsTab(box, dv, st, alive, att = []) {
       for (const [dev, list] of groupBy(chosen, (x) => x.dev)) {
         for (let i = 0; i < list.length; i += MAX_CHART_SERIES) reqs.push([dev, list.slice(i, i + MAX_CHART_SERIES)]);
       }
-      const parts = await Promise.all(reqs.map(([dev, list]) => GET(`${devAPI(dev)}/metrics?series=${list.map((x) => enc(x.id)).join(",")}&${win.query()}`)
+      const parts = await Promise.all(reqs.map(([dev, list]) => GET(`${ckHost.api(dev)}/metrics?series=${list.map((x) => enc(x.id)).join(",")}&${win.query()}`)
         .then((r) => ({ ...r, series: (r.series || []).map((m) => { const x = byUid.get(`${dev}:${m.id}`); return x && x.prefix ? { ...m, label: `${x.prefix} · ${m.instance || metricLabel(m.name)}` } : m; }) }))));
       if (!alive() || seq !== loadSeq) return; // a newer load (range or selection change) wins
       const own = parts.find((p, i) => reqs[i][0] === dv.id) || parts[0];
       cache = { ...own, step: Math.max(...parts.map((p) => p.step || 0)) || own.step, series: parts.flatMap((p) => p.series || []) };
       drawCharts();
-    } finally { if (seq === loadSeq) charts.classList.remove("loading"); }
+    } finally { if (seq === loadSeq) charts.removeAttribute("aria-busy"); }
   };
   const changed = () => { count(); save(); clearTimeout(loadTimer); loadTimer = setTimeout(() => load().catch(toastErr), 350); };
   qsa("[data-sid]", box).forEach((x) => x.onchange = () => { if (x.checked) sel.add(x.dataset.sid); else sel.delete(x.dataset.sid); changed(); });
@@ -479,7 +506,7 @@ async function chartsTab(box, dv, st, alive, att = []) {
   await load();
 }
 
-// ---------- check page (/devices/<id>/checks/<key>): one check with its charts ----------
+// ---------- charts of one check ----------
 // CHART_PAIRS: metrics drawn together in one chart [names, title, labels, second line dashed].
 const CHART_PAIRS = [
   [["net.rx", "net.tx"], "Datenverkehr", ["Empfangen", "Gesendet"]],
@@ -514,3 +541,13 @@ function checkCharts(series, c) {
   }
   return out.sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title, "de"));
 }
+// effThreshold returns the threshold that applies to a metric (see DESIGN.md "Evaluation"): device
+// with instance > device > profile with instance > profile > global with instance > global >
+// thresholds of the Zentrale > default; with its source. prof: the device's threshold profile (profileOf) or null.
+function effThreshold(dev, settings, n, inst, prof) {
+  const pick = (list) => (inst ? (list || []).find((t) => t.metric === `${n}:${inst}`) : null) || (list || []).find((t) => t.metric === n);
+  for (const [list, src] of [[dev, "Dieses Gerät"], [prof && prof.thresholds, prof ? `Profil „${prof.name}“` : ""], [settings.thresholds, "Alle Geräte"], [settings.central_thresholds, "Zentrale"], [settings.defaults, "Standard"]]) { const t = pick(list); if (t) return { t, src }; }
+  return null;
+}
+// profileOf returns the threshold profile of a device from the settings, or null.
+const profileOf = (settings, dev) => ((settings && settings.threshold_profiles) || []).find((p) => dev && p.id === dev.threshold_profile) || null;

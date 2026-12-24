@@ -1,0 +1,259 @@
+/* PK95 Zentrale: only what PK95 Design (web/ui) has no block for. Colours are its variables.
+   Marked "missing block": proposed to PK95 Design; the rules go away once it has the block. */
+
+/* What an account may not do is left out (role on <body>, app.js); the server refuses it in any case. */
+body[data-role="viewer"] [data-op], body:not([data-role="admin"]) [data-adm] { display: none !important; }
+
+/* ---------- small helpers ---------- */
+.ze-red, .pk .ze-red { color: var(--pk-red-text); }
+.ze-yellow, .pk .ze-yellow { color: var(--pk-yellow-text); }
+.ze-green > svg, b.ze-green { color: var(--pk-green-text); }
+b.ze-inline { display: inline; }
+.ze-pre { white-space: pre-wrap; }
+tr[data-href] { cursor: pointer; }
+.ze-steps { display: grid; gap: 12px; padding-left: 20px; list-style: decimal; }
+.ze-steps b { display: block; }
+.ze-more { justify-content: center; padding: 12px 16px; }
+.pk-list small.ze-msg { color: var(--pk-ink-2); font-size: var(--pk-text); }
+.ze-counts { min-width: 140px; }
+.ze-qr { display: block; width: 204px; height: 204px; margin: 0 auto 12px; padding: 4px; border-radius: var(--pk-radius); background: light-dark(var(--pk-panel), var(--pk-ink)); image-rendering: pixelated; }
+
+/* ---------- states ----------
+   One look per state wherever it fills an area: colour and pattern, so that offline and critical,
+   maintenance and warning can be told apart without the colour. */
+.ze-s-ok { --s: var(--pk-green); --pk-series: var(--pk-green); }
+.ze-s-warn { --s: var(--pk-yellow); --pk-series: var(--pk-yellow); }
+.ze-s-crit { --s: var(--pk-red); --pk-series: var(--pk-red); }
+.ze-s-off { --s: var(--pk-red); --pk-series: repeating-linear-gradient(135deg, var(--pk-red) 0 3px, var(--pk-red-line) 3px 6px); }
+.ze-s-maint { --s: var(--pk-yellow); --pk-series: repeating-linear-gradient(135deg, var(--pk-yellow) 0 3px, var(--pk-yellow-bg) 3px 6px); }
+.ze-s-none { --s: var(--pk-faint); --pk-series: var(--pk-faint); }
+.ze-fill { background: var(--pk-series); }
+/* sign: a state as its symbol in a square */
+.ze-sign { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: var(--pk-radius); background: var(--pk-gray-bg); color: var(--pk-gray-ink); }
+.ze-sign.ze-s-ok { background: var(--pk-green-bg); color: var(--pk-green-ink); }
+.ze-sign:is(.ze-s-warn, .ze-s-maint) { background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
+.ze-sign:is(.ze-s-crit, .ze-s-off) { background: var(--pk-red-bg); color: var(--pk-red-ink); }
+
+/* ---------- overview ---------- */
+.ze-tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+@media (min-width: 1000px) { .ze-tiles--8 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1500px) { .ze-tiles--8 { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+.ze-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 1200px) { .ze-cols { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); } }
+.ze-group { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ze-bell { position: relative; text-decoration: none; }
+.pk .ze-bell { text-decoration: none; }
+.ze-page { display: grid; gap: var(--pk-space-3); align-content: start; }
+.ze-page > * { min-width: 0; }
+.ze-page > :empty { display: none; }
+.ze-page > .pk-tabs { justify-self: start; }
+.ze-card .pk-bar { flex: none; }
+.ze-group > h2 { min-width: 0; overflow-wrap: anywhere; }
+.ze-group > a { flex: none; }
+.pk-table .pk-tag { white-space: normal; overflow-wrap: anywhere; }
+.ze-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; }
+.ze-card { display: flex; flex-direction: column; gap: 10px; text-decoration: none; transition: border-color .15s; }
+.pk .ze-card { color: var(--pk-ink); }
+.ze-card:hover { border-color: var(--pk-blue); }
+.ze-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ze-card__msg { display: grid; gap: 2px; color: var(--pk-ink-2); overflow-wrap: anywhere; }
+.ze-card__foot { display: flex; justify-content: space-between; gap: 8px; margin-top: auto; color: var(--pk-muted); font-size: var(--pk-text-small); }
+
+/* ---------- device and check ---------- */
+.ze-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ze-meta > li { display: flex; align-items: flex-start; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.ze-meta svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.ze-halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: 16px; }
+.ze-now { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; }
+.ze-now > .pk-break--any { flex: 1; min-width: min(100%, 260px); }
+.ze-explain { display: grid; gap: 4px; }
+.ze-explain dt { color: var(--pk-muted); font-size: var(--pk-text-small); }
+.ze-explain dd { margin: 0 0 8px; }
+
+/* ---------- states over time (missing block) ----------
+   The worse, the higher. A gap between the parts: red and green never touch. */
+.ze-time { overflow: hidden; }
+.ze-time__bar { position: relative; display: block; height: 28px; border-bottom: 1px solid var(--pk-line); }
+.ze-time__bar > span { position: absolute; bottom: 0; left: var(--at); width: max(2px, calc(var(--len) - 2px)); height: 100%; background: var(--pk-series); }
+.ze-time__bar > .ze-s-ok { height: 55%; }
+.ze-time__bar > :is(.ze-s-warn, .ze-s-maint) { height: 78%; }
+.ze-time__bar > .ze-s-none { height: 30%; }
+.ze-time__axis { position: relative; display: block; height: 20px; }
+.ze-time__axis > span { position: absolute; left: var(--at); padding-left: 4px; border-left: 1px solid var(--pk-line); color: var(--pk-muted); font-size: var(--pk-text-small); line-height: 20px; white-space: nowrap; }
+@media (max-width: 760px) { .ze-time__axis > span:nth-child(even) { display: none; } }
+.ze-legend { margin-top: 0; }
+.ze-scroll { max-height: 320px; margin-top: 8px; overflow-y: auto; }
+
+/* ---------- dashboards (missing block: grid, tiles, editor) ---------- */
+.ze-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.ze-toolbar .pk-actions { margin-left: auto; }
+.ze-board { display: flex; flex-direction: column; gap: 12px; }
+.ze-board--free { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); grid-auto-rows: 24px; gap: 0; margin: -4px -6px; }
+.ze-tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 12px 14px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius-panel); background: var(--pk-panel); overflow: hidden; }
+.ze-board--free > .ze-tile { margin: 4px 6px; }
+.ze-board:not(.ze-board--free) > .ze-tile, .ze-preview .ze-tile { height: max(var(--th, 200px), 96px); flex: none; }
+.ze-tile--bare { padding: 0; border-color: transparent; background: none; }
+.ze-tile__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; white-space: nowrap; }
+.ze-tile__head h2 { min-width: 0; overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; }
+.ze-tile__body { position: relative; flex: 1; min-height: 0; overflow: hidden auto; }
+.pk .ze-tile a { color: inherit; text-decoration: none; }
+.ze-tile__note { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; color: var(--pk-muted); text-align: center; }
+.ze-tile__note > svg { width: 28px; height: 28px; }
+.ze-dots { display: flex; justify-content: center; gap: 5px; }
+.ze-tile__body > .ze-dots { position: absolute; inset: auto 0 0; }
+.ze-dots > i { width: 6px; height: 6px; border-radius: 50%; background: var(--pk-control); }
+.ze-dots > .ze-on { background: var(--pk-blue); }
+/* editor */
+.ze-board--edit > .ze-tile { border: 1px dashed var(--pk-field-line); }
+.ze-board--edit .ze-tile__body { pointer-events: none; }
+.ze-board--edit.ze-board--free { padding-bottom: 192px; background: linear-gradient(to right, var(--pk-line) 1px, transparent 1px) 0 0 / calc(100% / 24) 24px; }
+.ze-board--edit.ze-board--free > .ze-tile { cursor: grab; user-select: none; -webkit-user-select: none; }
+.ze-board--edit.ze-moving > .ze-tile { cursor: grabbing; }
+.ze-board--edit.ze-sizing > .ze-tile { cursor: nwse-resize; }
+.ze-board--edit > .ze-tile.ze-drag { z-index: 3; border: 1px solid var(--pk-blue); box-shadow: var(--pk-shadow-dialog); }
+.ze-tools { position: absolute; top: 5px; right: 5px; z-index: 2; display: flex; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel); }
+.ze-tools [data-act="move"] { cursor: grab; touch-action: none; }
+.ze-board:not(.ze-board--free) :is(.ze-size, [data-act="move"]) { display: none; }
+.ze-size { position: absolute; right: 0; bottom: 0; z-index: 2; width: 24px; height: 24px; cursor: nwse-resize; touch-action: none; }
+.ze-size::before { content: ""; position: absolute; right: 5px; bottom: 5px; width: 10px; height: 10px; border: solid var(--pk-blue); border-width: 0 2px 2px 0; }
+
+/* sizes of the letters in a tile */
+.ze-z-s { --fs: 12px; } .ze-z-m { --fs: 14px; } .ze-z-l { --fs: 18px; } .ze-z-xl { --fs: 24px; }
+/* overall state */
+.ze-status { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; height: 100%; }
+.ze-stat { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 8px 16px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius-panel); background: var(--pk-panel); overflow: hidden; }
+.ze-stat .ze-sign { width: 40px; height: 40px; }
+.ze-stat .ze-sign > svg { width: 22px; height: 22px; }
+.ze-stat > b { font-size: 38px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ze-stat > b > small { color: var(--pk-muted); font-size: .5em; font-weight: 500; }
+.ze-stat > div { display: grid; min-width: 0; line-height: 1.35; white-space: nowrap; }
+.ze-stat > div > span:first-child { font-weight: 600; }
+.ze-board:not(.ze-board--free) > .ze-tile--status { height: auto; }
+.ze-board:not(.ze-board--free) .ze-status { height: auto; }
+@media (max-width: 640px) { .ze-status { grid-auto-flow: row; } }
+/* customers: the whole field carries the state, to be seen from afar; what is fine stays calm */
+.ze-fields { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: var(--row); gap: 8px; }
+.ze-field { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 6px 12px; border-radius: var(--pk-radius); background: var(--f); color: var(--c); font-size: calc(var(--fs) * .9); line-height: 1.3; overflow: hidden; }
+.pk .ze-tile a.ze-field { color: var(--c); }
+a.ze-field:hover { outline: 2px solid var(--pk-blue); outline-offset: 1px; }
+.ze-field > b { display: flex; align-items: center; gap: .4em; font-size: calc(var(--fs) * 1.12); font-weight: 600; }
+.ze-field > b > svg { width: 1.1em; height: 1.1em; flex: none; }
+.ze-field > span, .ze-field > b > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ze-z-s .ze-field__facts { display: none; }
+.ze-f-ok { --f: var(--pk-green-bg); --c: var(--pk-green-ink); }
+.ze-f-none { --f: var(--pk-gray-bg); --c: var(--pk-gray-ink); }
+.ze-f-maint { --f: repeating-linear-gradient(135deg, var(--pk-yellow-bg) 0 10px, var(--pk-yellow-soft) 10px 20px); --c: var(--pk-yellow-ink); }
+.ze-f-warn { --f: var(--pk-yellow); --c: var(--pk-brand-dark); }
+.ze-f-crit { --f: var(--pk-red); --c: light-dark(var(--pk-panel), var(--pk-ink)); }
+.ze-f-off { --f: repeating-linear-gradient(135deg, var(--pk-red) 0 10px, var(--pk-red-hover) 10px 20px); --c: light-dark(var(--pk-panel), var(--pk-ink)); }
+/* problems and events */
+.ze-line { display: grid; grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1.8fr) minmax(0, 2.4fr) auto; align-items: center; column-gap: 12px; height: var(--row); padding: 0 8px 0 2px; border-bottom: 1px solid var(--pk-line-soft); font-size: var(--fs); }
+.ze-line > :not(.ze-sign) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ze-line > b { font-weight: 600; }
+.ze-line .ze-sign { width: calc(var(--fs) * 1.7); height: calc(var(--fs) * 1.7); }
+.ze-line .ze-sign > svg { width: 1.15em; height: 1.15em; }
+a:is(.ze-line, .ze-bar, .ze-row):hover { background: var(--pk-hover); }
+.ze-line--acked > :not(:last-child) { opacity: .6; }
+.ze-lines--narrow .ze-line { grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; row-gap: 1px; }
+.ze-lines--narrow .ze-line > .ze-sign { grid-row: 1 / 3; }
+.ze-lines--narrow .ze-line > :nth-child(3) { grid-area: 2 / 2 / auto / 4; }
+.ze-lines--narrow .ze-line > :nth-child(4) { display: none; }
+/* a number, a ring, bars */
+.ze-number { display: grid; place-items: center; height: 100%; }
+.ze-number > b { font-size: var(--size); font-weight: 600; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ze-donut { display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; gap: 8px; height: 100%; }
+.ze-donut--side { grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; align-items: center; gap: 16px; }
+.ze-donut svg { width: 100%; height: 100%; min-height: 0; }
+.ze-donut circle { stroke: var(--s); }
+.ze-donut circle.ze-s-off { stroke: var(--pk-red-line); }
+.ze-donut circle.ze-s-maint { stroke: var(--pk-yellow-line); }
+.ze-donut text { fill: var(--pk-ink); font-size: 25px; font-weight: 600; }
+.ze-donut ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; }
+.ze-donut--side ul { display: grid; gap: 5px; }
+.ze-donut li { display: flex; align-items: center; gap: 7px; }
+.ze-donut li > span { flex: 1; }
+.ze-donut li > b { font-variant-numeric: tabular-nums; }
+.ze-donut li > i { width: 10px; height: 10px; flex: none; border-radius: var(--pk-radius-badge); }
+.ze-donut li > i.ze-s-off { background: var(--pk-red-line); }
+.ze-donut li > i.ze-s-maint { background: var(--pk-yellow-line); }
+.ze-bars { display: grid; grid-auto-rows: minmax(30px, 51px); align-content: start; height: 100%; }
+.ze-bar { display: grid; grid-template-columns: minmax(70px, 34%) minmax(0, 1fr) 62px; align-items: center; column-gap: 10px; }
+.ze-bar > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ze-bar small { color: var(--pk-muted); }
+.ze-bar > b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* alerts over time: columns as high as the tile (pk-chart has a fixed height) */
+.ze-columns { display: grid; grid-template: minmax(0, 1fr) auto auto / 22px minmax(0, 1fr); height: 100%; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.ze-columns__max { line-height: 1; }
+.ze-columns__plot { display: flex; gap: 2px; border-top: 1px dashed var(--pk-line); border-bottom: 1px solid var(--pk-field-line); }
+.ze-columns__plot > span { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; gap: 2px; min-width: 0; }
+.ze-columns__plot i { display: block; height: var(--h); min-height: 2px; }
+.ze-columns__axis { grid-column: 2; display: flex; gap: 2px; height: 18px; }
+.ze-columns__axis > span { display: flex; flex: 1; justify-content: center; min-width: 0; line-height: 18px; white-space: nowrap; }
+.ze-columns__axis > span:last-child { justify-content: flex-end; }
+.ze-columns__foot { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 14px; padding-top: 4px; }
+/* states over time, one line per customer */
+.ze-row { display: grid; grid-template-columns: minmax(80px, 22%) minmax(0, 1fr) 66px; align-items: center; column-gap: 10px; height: 30px; }
+.ze-row__name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ze-row__name > i { width: 10px; height: 10px; flex: none; border-radius: var(--pk-radius-badge); }
+.ze-row__name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ze-row .ze-time__bar { height: 20px; overflow: hidden; }
+.ze-row > b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ze-row--axis { height: 20px; }
+/* text and clock */
+.ze-text { display: grid; align-content: center; min-height: 100%; font-size: calc(var(--fs) * 1.2); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ze-text.ze-z-l { font-size: 26px; }
+.ze-text.ze-z-xl { font-size: 42px; font-weight: 600; line-height: 1.15; }
+.ze-a-center { text-align: center; }
+.ze-a-right { text-align: right; }
+.ze-clock { display: grid; align-content: center; justify-items: center; min-height: 100%; color: var(--pk-muted); line-height: 1.5; white-space: nowrap; }
+.ze-clock > b { color: var(--pk-ink); font-size: var(--size); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.ze-clock--small { font-size: var(--pk-text-small); }
+
+/* ---------- dialogs of the dashboards ---------- */
+.ze-pick { display: grid; gap: 10px; max-height: 240px; padding: 10px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); overflow-y: auto; }
+.ze-tiledlg { width: min(1080px, calc(100vw - 32px)); }
+.ze-tiledlg__cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); align-items: start; gap: 16px 24px; }
+.ze-preview { position: sticky; top: 0; display: grid; gap: 6px; min-width: 0; }
+@media (max-width: 860px) { .ze-tiledlg__cols { grid-template-columns: minmax(0, 1fr); } .ze-preview { position: static; } }
+/* choice with symbols (missing block) */
+.ze-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; }
+.ze-kind { position: relative; display: grid; justify-items: center; gap: 4px; padding: 10px 4px 8px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); font-size: 13px; text-align: center; cursor: pointer; }
+.ze-kind:hover { border-color: var(--pk-blue); }
+.ze-kind > input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.ze-kind > svg { width: 22px; height: 22px; color: var(--pk-muted); }
+.ze-kind:has(:checked) { border-color: var(--pk-blue); background: var(--pk-blue-bg); color: var(--pk-blue-ink); }
+.ze-kind:has(:checked) > svg { color: inherit; }
+.ze-kind:has(:focus-visible) { outline: 2px solid var(--pk-blue); outline-offset: 2px; }
+.ze-shows { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; }
+
+/* ---------- dashboards on a TV (/screen, /tv; missing block) ----------
+   Read from a distance: the bar grows with the screen, the dashboard is scaled to fit (screenPage). */
+body.ze-screen > .pk-offline { display: none; } /* the bar says it, larger */
+body.ze-screen { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.ze-screen.ze-idle { cursor: none; }
+.ze-tvbar { --f: clamp(13px, 1.15vw, 44px); display: flex; flex: none; align-items: center; gap: 1em; padding: .6em 1.2em; border-bottom: 1px solid var(--pk-line); background: var(--pk-panel); font-size: var(--f); white-space: nowrap; }
+.ze-tvbar > img { width: 1.8em; height: 1.8em; }
+.ze-tvbar > :is([data-s-inst], [data-s-name]) { overflow: hidden; text-overflow: ellipsis; }
+.ze-tvbar > b { font-weight: 600; }
+.ze-tvbar > [data-s-name] { color: var(--pk-muted); }
+.ze-tvbar > time { font-size: 1.5em; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ze-tvbar > .ze-dots { gap: .4em; }
+.ze-tvbar > .ze-dots > i { width: .5em; height: .5em; }
+.ze-tvbar__state { display: flex; gap: .6em; margin-left: auto; }
+.ze-tvbar__state .pk-badge { padding: .3em .7em; font-size: .85em; line-height: 1.3; }
+.ze-tvbar__state > b { display: flex; align-items: center; gap: .5em; font-size: 1.3em; }
+.ze-tvbar__state svg { width: 1.2em; height: 1.2em; }
+.ze-idle .ze-tvbar > button { visibility: hidden; }
+/* lost connection: the whole bar says it */
+.ze-screen--lost .ze-tvbar { background: var(--pk-red); color: light-dark(var(--pk-panel), var(--pk-ink)); }
+.ze-screen--lost .ze-tvbar > [data-s-name], .pk.ze-screen--lost .ze-tvbar > button { color: inherit; }
+@media (max-width: 720px) { .ze-tvbar { flex-wrap: wrap; row-gap: .5em; } .ze-tvbar > :is([data-s-inst], [data-s-name]) { flex: 1 1 0; min-width: 0; } .ze-tvbar__state { order: 1; flex: 1 0 100%; margin-left: 0; } }
+.ze-view { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.ze-view .ze-board { margin: 0; padding: 4px 6px; transform-origin: 0 0; }
+.ze-view .ze-tile__body { overflow: hidden; }
+.ze-view__msg { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6em; height: 100%; padding: 1em; color: var(--pk-muted); font-size: clamp(16px, 1.6vw, 52px); text-align: center; }
+.ze-view__msg > b { color: var(--pk-ink); }
+.ze-view__msg > svg { width: 3em; height: 3em; }
+
+/* event list on a phone: the time above, the badge beside the text */
+@media (max-width: 639px) { .ze-events > li > time { width: 100%; } }
