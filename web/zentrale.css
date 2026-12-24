@@ -8,7 +8,6 @@ body[data-role="viewer"] [data-op], body:not([data-role="admin"]) [data-adm] { d
 .ze-red, .pk .ze-red { color: var(--pk-red-text); }
 .ze-yellow, .pk .ze-yellow { color: var(--pk-yellow-text); }
 .ze-green > svg, b.ze-green { color: var(--pk-green-text); }
-b.ze-inline { display: inline; }
 .ze-pre { white-space: pre-wrap; }
 tr[data-href] { cursor: pointer; }
 .ze-steps { display: grid; gap: 12px; padding-left: 20px; list-style: decimal; }
