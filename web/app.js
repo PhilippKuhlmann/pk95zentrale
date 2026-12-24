@@ -536,6 +536,7 @@ function loginPage() {
     const r = await POST("/api/login", v);
     if (r.totp) totpLogin(r.ticket, v.username); else signedIn(r, v.username);
   });
+  if (state.pub) qs("[type=submit]", form).focus(); // filled in already: no keyboard on a phone
   const pk = qs("[data-passkey]", form);
   if (pk) pk.onclick = async () => {
     showErrors(form, null);
