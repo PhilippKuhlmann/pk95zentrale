@@ -591,15 +591,22 @@ const stateFirst = (a, b) => RANK[b.state] - RANK[a.state] || String(a.name).loc
 const sparkTd = (devId, c, n) => `<td class="pk-col-1280">${isNum(mval(c, n)) ? sparkBox(ckDev(devId, c), c.key, { names: [n], inst: instOf(c, n) }, cardTone(c)) : ""}</td>`;
 const stateTd = (c) => td("Zustand", ckPill(c), "", 9 - (RANK[c.state] || 0)); // problems come first
 const whyHTML = (c) => (reasonText(c) || (isQuiet(c) && MUTED_TITLE[c.muted]) ? `<small>${reasonHTML(c)}</small>` : "");
+// limitsOf: the threshold in effect for a value of a check, for usageTone. A check of an attached
+// device carries the limits of that device.
+function limitsOf(dv, c, n) {
+  const l = c.limits || dv.limits || [], i = instOf(c, n);
+  const t = (i && l.find((x) => x.metric === `${n}:${i}`)) || l.find((x) => x.metric === n);
+  return !t || t.below ? "" : t.disabled ? "ok" : t;
+}
 // usageTd: a percentage with its bar and a line below it.
-const usageTd = (label, p, sub = "") => td(label, isNum(p) ? pctBar(p) + (sub ? `<small>${sub}</small>` : "") : DASH, "", isNum(p) ? p : "");
+const usageTd = (label, p, sub = "", limits = "") => td(label, isNum(p) ? pctBar(p, "", limits) + (sub ? `<small>${sub}</small>` : "") : DASH, "", isNum(p) ? p : "");
 
 const KIND_VIEWS = {
   node: (list, dv) => tableOf("nodes", ["Knoten", "Zustand", "CPU", "Arbeitsspeicher", "Root-Platte", "Laufzeit", "~CPU · 6 Std."], list.map((c) => {
     const mu = mval(c, "mem.used"), mtot = mval(c, "mem.total"), agf = (c.facts || {}).Agent, io = mval(c, "cpu.iowait"), up = mval(c, "uptime");
     return `<tr class="mo-rowlink" ${rowLink(dv.id, c)}><td>${ckLink(dv.id, c, `<b>${esc(c.name)}</b>`)}${c.state === "ok" ? "" : whyHTML(c)}${agf ? `<small data-pk-tip="Zugeordneter Agent">Agent ${esc(agf)}</small>` : ""}</td>
-      ${stateTd(c)}${usageTd("CPU", mval(c, "cpu.usage"), isNum(io) ? `<span data-pk-tip="Anteil der Zeit, in der die CPUs auf Datenträger warten">IO-Wartezeit ${esc(fmtPct(io))}</span>` : "")}
-      ${usageTd("Arbeitsspeicher", mval(c, "mem.usage"), mtot ? `${fmtBytes(mu)} von ${fmtBytes(mtot)}` : "")}${usageTd("Root-Platte", mval(c, "disk.usage"))}
+      ${stateTd(c)}${usageTd("CPU", mval(c, "cpu.usage"), isNum(io) ? `<span data-pk-tip="Anteil der Zeit, in der die CPUs auf Datenträger warten">IO-Wartezeit ${esc(fmtPct(io))}</span>` : "", limitsOf(dv, c, "cpu.usage"))}
+      ${usageTd("Arbeitsspeicher", mval(c, "mem.usage"), mtot ? `${fmtBytes(mu)} von ${fmtBytes(mtot)}` : "", limitsOf(dv, c, "mem.usage"))}${usageTd("Root-Platte", mval(c, "disk.usage"), "", limitsOf(dv, c, "disk.usage"))}
       ${td("Laufzeit", esc(isNum(up) ? fmtUptime(up) : "—"), "pk-nowrap", up ?? "")}${sparkTd(dv.id, c, "cpu.usage")}${actTd(c)}</tr>`;
   })),
   guest: (list, dv) => tableOf("guests", ["Gast", "Zustand", "Status", "CPU", "Arbeitsspeicher", "#Netz ein/aus", "~CPU · 6 Std."], [...list].sort((a, b) => RANK[b.state] - RANK[a.state] || (parseInt(a.key.split(":")[2], 10) || 0) - (parseInt(b.key.split(":")[2], 10) || 0) || String(a.name).localeCompare(String(b.name), "de", { numeric: true })).map((c) => {
@@ -607,14 +614,14 @@ const KIND_VIEWS = {
     const mu = mval(c, "guest.mem_used"), sa = mval(c, "snapshot.age"), sn = +((c.facts || {}).Snapshots || 0), nin = mval(c, "guest.netin");
     const snap = isNum(sa) ? `<small${sa >= 7 ? ' class="mo-yellow"' : ""}>${sn > 1 ? `${sn} Snapshots, ältester` : "Snapshot"}${sa < 1 ? " von heute" : sa < 2 ? " von gestern" : `${sn > 1 ? " " : ", "}${Math.floor(sa)} Tage alt`}</small>` : "";
     return `<tr class="mo-rowlink" ${rowLink(dv.id, c)}><td data-value="${esc(name)}">${pill(kind)} ${ckLink(dv.id, c, `<b>${esc(name)}</b>`)}${pendingTag(c)}${snap}</td>
-      ${stateTd(c)}${td("Status", reasonHTML(c, "—"))}${usageTd("CPU", mval(c, "guest.cpu"))}${usageTd("Arbeitsspeicher", mval(c, "guest.mem"), mu ? fmtBytes(mu) : "")}
+      ${stateTd(c)}${td("Status", reasonHTML(c, "—"))}${usageTd("CPU", mval(c, "guest.cpu"), "", limitsOf(dv, c, "guest.cpu"))}${usageTd("Arbeitsspeicher", mval(c, "guest.mem"), mu ? fmtBytes(mu) : "", limitsOf(dv, c, "guest.mem"))}
       ${td("Netz ein/aus", isNum(nin) ? `${esc(fmtVal(nin, "B/s"))}<small>${esc(fmtVal(mval(c, "guest.netout"), "B/s"))}</small>` : DASH, "pk-table__num", nin ?? "")}${sparkTd(dv.id, c, "guest.cpu")}${actTd(c)}</tr>`;
   })),
   storage: (list, dv) => tableOf("storage", ["Speicher", "Zustand", "Belegung", "#Frei", "~Belegung · 6 Std."], [...list].sort(stateFirst).map((c) => {
     const u = firstMetric(c, (m) => mUnit(m) === "%"), used = firstMetric(c, (m) => /\.used$/.test(m.n)), tot = firstMetric(c, (m) => /\.total$/.test(m.n));
     const free = used && tot ? Math.max(0, tot.v - used.v) : null, full = fullIn(c);
     return `<tr class="mo-rowlink" ${rowLink(dv.id, c)}><td>${ckLink(dv.id, c, `<b>${esc(c.name)}</b>`)}${pendingTag(c)}${whyHTML(c)}</td>
-      ${stateTd(c)}${usageTd("Belegung", u ? u.v : null, used && tot ? `${fmtBytes(used.v)} von ${fmtBytes(tot.v)}` : "")}
+      ${stateTd(c)}${usageTd("Belegung", u ? u.v : null, used && tot ? `${fmtBytes(used.v)} von ${fmtBytes(tot.v)}` : "", u ? limitsOf(dv, c, u.n) : "")}
       ${td("Frei", (free === null ? "—" : esc(fmtBytes(free))) + (full ? `<small${mval(c, "forecast.days") < 30 ? ' class="mo-yellow"' : ""}>${esc(full)}</small>` : ""), "pk-table__num", free ?? "")}${u ? sparkTd(dv.id, c, u.n) : `<td class="pk-col-1280"></td>`}${actTd(c)}</tr>`;
   })),
   port: (list, dv) => portView(list, dv),

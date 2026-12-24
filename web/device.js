@@ -42,7 +42,7 @@ function fullView(data) {
   const reach = (c, typ) => (c.key === REACH_KEY ? { ...c, name: `${c.name || c.key} (${SRC_LABELS[typ] || TYPE_LABELS[typ] || typ})` } : c);
   const all = (f) => [...st[f].map((c) => reach(c, data.device.type)), ...on.flatMap((a) => {
     const lab = attLabel(a.device, data.device);
-    return a.status[f].map((c) => reach({ ...c, dev: a.device.id, watch: a.device.snmp.interfaces, name: lab ? `${lab} · ${c.name || c.key}` : c.name }, a.device.type));
+    return a.status[f].map((c) => reach({ ...c, dev: a.device.id, watch: a.device.snmp.interfaces, limits: a.device.limits, name: lab ? `${lab} · ${c.name || c.key}` : c.name }, a.device.type));
   })];
   return { ...st, checks: all("checks"), hidden: all("hidden"), vanished: all("vanished") };
 }
