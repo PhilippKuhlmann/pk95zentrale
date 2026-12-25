@@ -872,7 +872,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 
 // ---- push from the containers ----
 
-// push takes the summary a container posts every N minutes (Einstellungen → Schnittstellen →
+// push takes the summary a container posts every N minutes (Einstellungen → API-Zugriff →
 // Zentrale in PK95 Monitoring) with Authorization: Bearer <push token of the instance>.
 func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)

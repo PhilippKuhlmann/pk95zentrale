@@ -9,7 +9,7 @@ const ackSummary = (a) => `Quittiert von ${a.acked_by} am ${fmtTime(a.acked_at, 
 const DTABS = [["overview", "Übersicht"], ["charts", "Alle Diagramme"], ["alerts", "Alarme"]];
 const LIMIT_SOURCES = { __proto__: null, device: "Dieses Gerät", global: "Alle Geräte", central: "Zentrale", default: "Standard" };
 const NOTES = {
-  old: ["Keine Checks und Messwerte", "Das PK95 Monitoring dieses Kunden schickt bisher nur Zustand und Alarme. Es braucht eine neuere Version. Ist sie schon installiert: dort unter „Einstellungen“, „Schnittstellen“, „Zentrale“ den Punkt „Checks und Messwerte übermitteln“ einschalten."],
+  old: ["Keine Checks und Messwerte", "Das PK95 Monitoring dieses Kunden schickt bisher nur Zustand und Alarme. Es braucht eine neuere Version. Ist sie schon installiert: dort unter „Einstellungen“, „API-Zugriff“, „Zentrale“ den Punkt „Checks und Messwerte übermitteln“ einschalten."],
   wait: ["Checks und Messwerte kommen gleich", "Der Container schickt sie mit einer der nächsten Übertragungen."],
 };
 

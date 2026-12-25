@@ -52,7 +52,7 @@ feiner braucht, stellt im Container ein kürzeres Intervall ein. Ist ein Kunde n
 mit seiner Uhrzeit zu sehen.
 
 Voraussetzung ist eine Version von PK95 Monitoring, die Messwerte übermittelt; einzustellen ist nichts. Abschalten lässt
-es sich im Container unter *Einstellungen → Schnittstellen → Zentrale*.
+es sich im Container unter *Einstellungen → API-Zugriff → Zentrale*.
 
 **Speicherplatz:** Die Werte liegen in `/data/metrics.db`: einzeln für 3 Tage, je Stunde für 60 Tage, je Tag für
 400 Tage. Ein Kunde mit gut 20 Geräten (rund 770 Messreihen) belegt nach einem Jahr etwa 90 MB. Die Sicherung der
@@ -170,11 +170,11 @@ nicht für Push).
 ## Kunden anbinden
 
 **Push:** Zentrale → *Kunden hinzufügen* → „Push vom Container“. Der Dialog zeigt URL und Token (nur einmal). Im
-PK95 Monitoring des Kunden unter *Einstellungen → Schnittstellen → Zentrale* „Zusammenfassung an die Zentrale
+PK95 Monitoring des Kunden unter *Einstellungen → API-Zugriff → Zentrale* „Zusammenfassung an die Zentrale
 senden“ einschalten, URL (`https://zentrale.example.com/api/v1/push`), Token und Intervall eintragen. Bleibt der
 Name leer, wird er mit der ersten Zusammenfassung aus dem Container übernommen.
 
-**Abruf:** Im PK95 Monitoring des Kunden unter *Einstellungen → Schnittstellen* einen API-Token erstellen.
+**Abruf:** Im PK95 Monitoring des Kunden unter *Einstellungen → API-Zugriff* einen API-Token erstellen.
 Zentrale → *Kunden hinzufügen* → „Abruf durch die Zentrale“: Adresse des Containers
 (`https://monitor.kunde.example:8443`), API-Token, „Verbindung testen“, bei selbst signiertem Zertifikat den
 Fingerabdruck übernehmen.
