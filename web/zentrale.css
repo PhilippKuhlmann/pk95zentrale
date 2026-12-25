@@ -34,9 +34,6 @@ tr[data-href] { cursor: pointer; }
 .ze-sign:is(.ze-s-crit, .ze-s-off) { background: var(--pk-red-bg); color: var(--pk-red-ink); }
 
 /* ---------- overview ---------- */
-.ze-tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-@media (min-width: 1000px) { .ze-tiles--8 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (min-width: 1500px) { .ze-tiles--8 { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
 .ze-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (min-width: 1200px) { .ze-cols { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); } }
 .ze-group { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -46,14 +43,6 @@ tr[data-href] { cursor: pointer; }
 .ze-page > * { min-width: 0; }
 .ze-page > :empty { display: none; }
 .ze-page > .pk-tabs { justify-self: start; }
-.ze-card .pk-bar { flex: none; }
-/* the name of the Zentrale in the bar gives way; a phone has no room for it */
-.pk-topbar .ze-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pk-topbar > div:first-child { flex: 0 1 auto; }
-.pk-topbar > div:last-child { flex: none; }
-.pk-topbar .pk-brand { flex: none; }
-.ze-name[hidden] { display: none; }
-@media (max-width: 639px) { .pk-topbar .ze-name { display: none; } }
 .ze-group > h2 { min-width: 0; overflow-wrap: anywhere; }
 .ze-group > a { flex: none; }
 .pk-table .pk-tag { white-space: normal; overflow-wrap: anywhere; }

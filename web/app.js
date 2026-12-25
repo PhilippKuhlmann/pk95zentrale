@@ -248,7 +248,7 @@ function shell() {
       <div>
         <button class="pk-iconbtn pk-iconbtn--bar" type="button" data-pk-menu aria-label="Menü" aria-expanded="${open}">${icon("menu")}</button>
         <a class="pk-brand" href="/" data-go><img src="/ui/logos/zentrale.svg" alt=""><span>PK95 Zentrale</span></a>
-        <span class="pk-tag ze-name" data-inst${state.name ? "" : " hidden"}>${esc(state.name)}</span>
+        <span class="pk-tag pk-instance" data-inst${state.name ? "" : " hidden"}>${esc(state.name)}</span>
         ${state.demo ? `<span class="pk-tag pk-only-large" data-pk-tip="Simulierte Kunden">Demo</span>` : ""}
       </div>
       <div>

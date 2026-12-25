@@ -277,7 +277,7 @@ async function usersPanel(box) {
 }
 
 // ---------- settings ----------
-const STABS = [["general", "Allgemein"], ["notify", "Benachrichtigungen"], ["backup", "Sicherung"], ["users", "Benutzer"], ["account", "Mein Konto"]];
+const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"], ["backup", "Sicherung", "archive"], ["users", "Benutzer", "users"], ["account", "Mein Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
   if (!can("admin")) { // the own account is all there is
@@ -295,7 +295,7 @@ PAGES["/settings"] = async (el, token) => {
   const part = (title, body) => `<fieldset class="pk-group pk-form__wide"><legend>${title}</legend><div class="pk-form">${body}</div></fieldset>`;
   let cur = STABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : "general";
   const pane = (k, html) => `<div class="pk-stack pk-narrow" data-spane="${k}"${k === cur ? "" : " hidden"}>${html}</div>`;
-  el.innerHTML = pageHead("Einstellungen", "Für die Zentrale. Einen Kunden stellst du auf seiner Seite ein.") + `<div>${tabBar("Bereiche", STABS, cur)}</div>` +
+  el.innerHTML = pageHead("Einstellungen", "Für die Zentrale. Einen Kunden stellst du auf seiner Seite ein.") + `<nav class="pk-tabbar" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<a href="/settings${k === "general" ? "" : "#" + k}" data-stab="${k}"${k === cur ? ' aria-current="page"' : ""}>${icon(ic)}${l}</a>`).join("")}</nav>` +
     pane("general", `
       ${panel("Allgemein", `<form class="pk-form" data-general novalidate>${formError()}
           ${field({ name: "name", label: "Name der Zentrale", value: envv.name || g.name, placeholder: "z. B. IT-Service Muster", hint: envv.name ? "Durch PK95ZEN_NAME festgelegt." : "Steht oben in der Leiste und in Benachrichtigungen." })}
@@ -350,8 +350,12 @@ PAGES["/settings"] = async (el, token) => {
           <div class="pk-form__wide" data-hb-state>${heartbeatState(hbt)}</div>
           ${saveRow()}</form>`)}`) +
     pane("backup", loadingPanel()) + pane("users", loadingPanel()) + pane("account", accountPane());
-  bindTabs(el, (k) => {
-    cur = k;
+  const stabs = qsa("[data-stab]", el);
+  stabs.forEach((b) => b.onclick = (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // a new tab or window
+    e.preventDefault(); e.stopPropagation();
+    const k = cur = b.dataset.stab;
+    stabs.forEach((x) => { if (x === b) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
     qsa("[data-spane]", el).forEach((x) => { x.hidden = x.dataset.spane !== k; });
     history.replaceState({}, "", location.pathname + (k === "general" ? "" : "#" + k));
   });
