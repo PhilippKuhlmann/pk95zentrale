@@ -277,13 +277,13 @@ async function usersPanel(box) {
 }
 
 // ---------- settings ----------
-const STABS = [["general", "Allgemein", "cog"], ["notify", "Benachrichtigungen", "bell"], ["backup", "Sicherung", "archive"], ["users", "Benutzer", "users"], ["account", "Mein Konto", "user"]];
+const STABS = [["general", "Allgemein", "cog"], ["backup", "Sicherung", "archive"], ["notify", "Benachrichtigungen", "bell"], ["users", "Benutzer", "users"], ["account", "Mein Konto", "user"]];
 
 PAGES["/settings"] = async (el, token) => {
   if (!can("admin")) { // the own account is all there is
     const pks = await GET("/api/passkeys");
     if (token !== pageToken) return;
-    el.innerHTML = pageHead("Mein Konto") + `<div class="pk-stack pk-narrow">${accountPane()}</div>`;
+    el.innerHTML = pageHead("Mein Konto") + `<div class="pk-stack">${accountPane()}</div>`;
     bindAccount(el, pks);
     return;
   }
@@ -294,7 +294,7 @@ PAGES["/settings"] = async (el, token) => {
   const secret = (k, spec) => field({ ...spec, name: k, type: "password", ...(n["has_" + k] ? { placeholder: "unverändert", hint: "Gespeichert. Leer lassen, um es zu behalten." } : {}) });
   const part = (title, body) => `<fieldset class="pk-group pk-form__wide"><legend>${title}</legend><div class="pk-form">${body}</div></fieldset>`;
   let cur = STABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : "general";
-  const pane = (k, html) => `<div class="pk-stack pk-narrow" data-spane="${k}"${k === cur ? "" : " hidden"}>${html}</div>`;
+  const pane = (k, html) => `<div class="pk-stack" data-spane="${k}"${k === cur ? "" : " hidden"}>${html}</div>`;
   el.innerHTML = pageHead("Einstellungen", "Für die Zentrale. Einen Kunden stellst du auf seiner Seite ein.") + `<nav class="pk-tabbar" aria-label="Bereiche">${STABS.map(([k, l, ic]) => `<a href="/settings${k === "general" ? "" : "#" + k}" data-stab="${k}"${k === cur ? ' aria-current="page"' : ""}>${icon(ic)}${l}</a>`).join("")}</nav>` +
     pane("general", `
       ${panel("Allgemein", `<form class="pk-form" data-general novalidate>${formError()}

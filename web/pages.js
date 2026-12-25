@@ -382,7 +382,7 @@ PAGES["/instances/:id"] = async (el, token) => {
   const paneConnection = (pane, inst, r, st) => {
     const push = inst.mode === "push";
     keepView(pane, () => {
-      pane.innerHTML = `<div class="pk-stack pk-narrow">
+      pane.innerHTML = `<div class="pk-stack">
         ${push ? panel("Push vom Container", `<div class="pk-stack"><p class="pk-muted">Im Container unter „Einstellungen“, „Schnittstellen“, „Zentrale“ eintragen:</p>
             <div class="pk-field"><span class="pk-label">URL der Zentrale</span>${codeBlock(data.push_url)}</div>
             ${kv([["Token", `<span class="pk-mono">${esc(inst.token_prefix || "")}…</span> <span class="pk-muted">wird nur beim Erzeugen angezeigt</span>`],
