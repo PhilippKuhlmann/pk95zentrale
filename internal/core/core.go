@@ -563,7 +563,7 @@ func (c *Core) SaveInstance(in model.Instance) (model.Instance, string, map[stri
 			errs["url"] = "Adresse des Containers mit https:// angeben, z. B. https://monitor.kunde.example:8443."
 		}
 		if in.APIToken == "" {
-			errs["api_token"] = "API-Token des Containers angeben (Einstellungen → Schnittstellen, beginnt mit pk95_)."
+			errs["api_token"] = "API-Token des Containers angeben (Einstellungen → API-Zugriff, beginnt mit pk95_)."
 		} else if !strings.HasPrefix(in.APIToken, "pk95_") {
 			errs["api_token"] = "API-Tokens von PK95 Monitoring beginnen mit pk95_."
 		}

@@ -134,7 +134,7 @@ async function downloadBackup(name, v) {
 // ---------- the own account (all roles) ----------
 function accountPane() {
   const problem = passkeyProblem();
-  return `${panel("Konto", kv([["Angemeldet als", `<b>${esc(state.user)}</b>`], ["Rolle", esc(ROLE_NAMES[state.role] || state.role)]]))}
+  return `${panel("Mein Konto", kv([["Angemeldet als", `<b>${esc(state.user)}</b>`], ["Rolle", esc(ROLE_NAMES[state.role] || state.role)]]))}
       ${panel("Passwort ändern", `<form class="pk-form" data-pw novalidate>${formError()}
           ${field({ name: "old", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password" })}
           ${field({ ...newPw, name: "new", label: "Neues Passwort", hint: `${pwHint} Andere Sitzungen werden abgemeldet, Passkeys gelten weiter.` })}

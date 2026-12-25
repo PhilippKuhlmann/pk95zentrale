@@ -79,8 +79,8 @@ PAGES["/"] = async (el, token) => {
       `<button class="pk-btn pk-btn--plain" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>${list.length ? addBtn() : ""}`);
     if (!list.length) return head + empty("Noch keine Kunden", "Jeder Kunde hat seinen eigenen PK95-Monitoring-Container. Die Zentrale zeigt alle Kunden, Geräte und Alarme zusammen und meldet, wenn ein Container schweigt.", addBtn("data-add2"), "apps") +
       panel("So kommen die Daten an", `<ol class="ze-steps">
-          <li><b>Push (empfohlen)</b> Der Container schickt seine Daten selbst, auch hinter einer Firewall beim Kunden. Den Kunden hier anlegen, dann im Container unter „Einstellungen“, „Schnittstellen“, „Zentrale“ die angezeigte URL und den Token eintragen.</li>
-          <li><b>Abruf</b> Die Zentrale holt die Daten über die API des Containers. Dort unter „Einstellungen“, „Schnittstellen“ einen API-Token erstellen und hier mit der Adresse eintragen.</li>
+          <li><b>Push (empfohlen)</b> Der Container schickt seine Daten selbst, auch hinter einer Firewall beim Kunden. Den Kunden hier anlegen, dann im Container unter „Einstellungen“, „API-Zugriff“ (früher „Schnittstellen“), „Zentrale“ die angezeigte URL und den Token eintragen.</li>
+          <li><b>Abruf</b> Die Zentrale holt die Daten über die API des Containers. Dort unter „Einstellungen“, „API-Zugriff“ (früher „Schnittstellen“) einen API-Token erstellen und hier mit der Adresse eintragen.</li>
           <li><b>Benachrichtigungen</b> Unter <a href="/settings#notify" data-go>Einstellungen</a> einrichten. Die Zentrale meldet vor allem, wenn ein Container nicht mehr erreichbar ist.</li></ol>`);
     const off = int(c.offline), crit = int(c.crit), warn = int(c.warn);
     const bad = list.filter((x) => ["offline", "crit", "warn"].includes(x.state)).sort(byIState);
@@ -170,7 +170,7 @@ function instanceForm(inst, done) {
       { name: "alias", label: "Kürzel für anonyme Dashboards", value: v.alias, placeholder: v.number ? `Kunde ${int(v.number)}` : "Kunde und laufende Nummer", hint: "Steht dort statt des Namens. Nichts eintragen, was den Kunden verrät." },
       { name: "interval", label: "Intervall in Minuten", type: "number", min: 1, max: 60, value: v.interval || "", placeholder: "Push 5, Abruf 1", hint: "Bei Push wie im Container eingestellt. Nach drei verpassten Intervallen, mindestens 5 Minuten, gilt der Kunde als offline." },
       { name: "url", label: "Adresse des Containers", required: true, value: v.url, mono: true, wide: true, placeholder: "https://monitor.kunde.example:8443", hint: "Ohne /api am Ende." },
-      { name: "api_token", label: "API-Token", required: !v.has_api_token, type: "password", mono: true, wide: true, placeholder: v.has_api_token ? "unverändert" : "pk95_…", hint: v.has_api_token ? "Gespeichert. Leer lassen, um ihn zu behalten." : "Im Container unter „Einstellungen“, „Schnittstellen“ erstellen." },
+      { name: "api_token", label: "API-Token", required: !v.has_api_token, type: "password", mono: true, wide: true, placeholder: v.has_api_token ? "unverändert" : "pk95_…", hint: v.has_api_token ? "Gespeichert. Leer lassen, um ihn zu behalten." : "Im Container unter „Einstellungen“, „API-Zugriff“ erstellen." },
       { name: "fingerprint", label: "Fingerabdruck des Zertifikats (SHA-256)", value: v.fingerprint, mono: true, wide: true, placeholder: "leer: das Zertifikat muss gültig sein", hint: "Für das selbst signierte Zertifikat des Containers. „Verbindung testen“ zeigt ihn an." },
       { name: "insecure", label: "Jedes Zertifikat annehmen", type: "checkbox", value: v.insecure, wide: true, hint: "Nicht empfohlen: Die Zentrale merkt dann nicht, wenn sich jemand dazwischenschaltet." },
       { type: "html", name: "probe", wide: true, html: `<div><button class="pk-btn pk-btn--plain" type="button" data-probe>${icon("signal")} Verbindung testen</button></div><div data-probe-out></div>` },
@@ -225,7 +225,7 @@ function pushSetupDialog(inst, token, url) {
   const part = (label, text) => `<div class="pk-field"><span class="pk-label">${label}</span>${codeBlock(text)}</div>`;
   const d = openDialog(dialogHTML({
     title: "Im Container eintragen",
-    body: `<p>Im PK95 Monitoring von ${esc(inst.name || "diesem Kunden")} unter „Einstellungen“, „Schnittstellen“, „Zentrale“ das Senden einschalten und eintragen:</p>
+    body: `<p>Im PK95 Monitoring von ${esc(inst.name || "diesem Kunden")} unter „Einstellungen“, „API-Zugriff“, „Zentrale“ das Senden einschalten und eintragen:</p>
       ${part("URL der Zentrale", url)}${part("Token", token)}${part("Alle (Minuten)", String(inst.interval || 5))}
       ${callout("yellow", "Token jetzt kopieren", "Er wird nur dieses eine Mal angezeigt. Einen neuen gibt es beim Kunden unter „Verbindung“.")}
       ${local ? callout("red", "Adresse prüfen", "Die URL zeigt auf diesen Rechner. Trag unter „Einstellungen“, „Allgemein“ die Adresse ein, unter der die Container die Zentrale erreichen.") : ""}`,
@@ -306,9 +306,9 @@ PAGES["/instances/:id"] = async (el, token) => {
     if (!inst.enabled) notice = callout("", "Deaktiviert", "Keine Abrufe, Push wird abgelehnt, nicht in Übersicht und Summen.");
     else {
       if (r.state === "maintenance") notice += callout("yellow", "Wartung", `Bis ${esc(fmtTime(r.maintenance_until, true))} meldet die Zentrale nichts zu diesem Kunden.`);
-      if (r.raw === "offline") notice += callout("red", "Der Kunde ist offline", `${r.last_seen ? `Letzte Daten ${esc(fmtAgo(r.last_seen))} (${esc(fmtTime(r.last_seen, true))}).` : "Noch nie Daten erhalten."} ${r.error ? esc(r.error) : inst.mode === "push" ? "Läuft der Container? Stehen dort unter „Einstellungen“, „Schnittstellen“, „Zentrale“ noch URL und Token?" : ""}`);
+      if (r.raw === "offline") notice += callout("red", "Der Kunde ist offline", `${r.last_seen ? `Letzte Daten ${esc(fmtAgo(r.last_seen))} (${esc(fmtTime(r.last_seen, true))}).` : "Noch nie Daten erhalten."} ${r.error ? esc(r.error) : inst.mode === "push" ? "Läuft der Container? Stehen dort unter „Einstellungen“, „API-Zugriff“, „Zentrale“ noch URL und Token?" : ""}`);
       else if (r.error) notice += callout("yellow", "Der letzte Abruf ist fehlgeschlagen", esc(r.error));
-      if (r.raw === "new" && inst.mode === "push") notice += callout("", "Wartet auf die ersten Daten", `Im Container unter „Einstellungen“, „Schnittstellen“, „Zentrale“ die URL <span class="pk-mono pk-break--any">${esc(data.push_url)}</span> und den Push-Token eintragen, der mit <span class="pk-mono">${esc(inst.token_prefix || "pk95z_")}</span> beginnt. Einen neuen Token gibt es unter „Verbindung“.`);
+      if (r.raw === "new" && inst.mode === "push") notice += callout("", "Wartet auf die ersten Daten", `Im Container unter „Einstellungen“, „API-Zugriff“, „Zentrale“ die URL <span class="pk-mono pk-break--any">${esc(data.push_url)}</span> und den Push-Token eintragen, der mit <span class="pk-mono">${esc(inst.token_prefix || "pk95z_")}</span> beginnt. Einen neuen Token gibt es unter „Verbindung“.`);
     }
     return pageHead(`<span class="pk-break--any">${esc(r.name)}</span> ${iPill(r.state)}`, sub, actions, ["/instances", "Kunden"]) + notice;
   };
@@ -383,7 +383,7 @@ PAGES["/instances/:id"] = async (el, token) => {
     const push = inst.mode === "push";
     keepView(pane, () => {
       pane.innerHTML = `<div class="pk-stack">
-        ${push ? panel("Push vom Container", `<div class="pk-stack"><p class="pk-muted">Im Container unter „Einstellungen“, „Schnittstellen“, „Zentrale“ eintragen:</p>
+        ${push ? panel("Push vom Container", `<div class="pk-stack"><p class="pk-muted">Im Container unter „Einstellungen“, „API-Zugriff“, „Zentrale“ eintragen:</p>
             <div class="pk-field"><span class="pk-label">URL der Zentrale</span>${codeBlock(data.push_url)}</div>
             ${kv([["Token", `<span class="pk-mono">${esc(inst.token_prefix || "")}…</span> <span class="pk-muted">wird nur beim Erzeugen angezeigt</span>`],
     ["Intervall", `alle ${int(inst.interval)} Min., im Container gleich einstellen`], ["Absender zuletzt", `<span class="pk-mono">${esc(st.remote_ip || "—")}</span>`]])}
