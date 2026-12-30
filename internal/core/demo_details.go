@@ -110,7 +110,18 @@ func demoDetail(d model.DeviceSummary, alerts []model.Alert, ts int64) model.Dev
 		for _, p := range []string{"sda", "sdb", "sdc", "sdd"} {
 			good = append(good, c{"Platten", "Platte " + p, "SMART PASSED, %s °C", []model.Value{wave("disk.temp", p, "°C", 28, 38, 0.6)}, nil})
 		}
-		good = append(good, c{"Sicherung", "Sicherungen", "alle erfolgreich", nil, nil})
+		good = append(good, c{"Sicherungen", "Sicherungen", "alle erfolgreich", nil, nil})
+		// containers report how full their root disk is, VMs do not
+		for i, size := range []string{"8 GiB", "20 GiB", "32 GiB"} {
+			ct := fmt.Sprintf("ct/%d", 201+i)
+			good = append(good, c{"Gäste", fmt.Sprintf("CT %d", 201+i), "läuft", []model.Value{wave("guest.cpu", ct, "%", 1, 50, 1),
+				wave("guest.mem", ct, "%", 20, 80, 0.3), wave("guest.disk", ct, "%", 25, 82, 0)}, map[string]string{"Root-Platte": size}})
+		}
+		for i := range 3 {
+			vm := fmt.Sprintf("vm/%d", 101+i)
+			good = append(good, c{"Sicherungen", fmt.Sprintf("Sicherung VM %d", 101+i), "Letzte Sicherung vor %s Stunden", []model.Value{wave("backup.age", vm, "h", 4, 20, 0.5),
+				wave("backup.shrink", vm, "%", 0, 12, 0.2), wave("backup.duration", vm, "s", 400, 2600, 0.2), wave("backup.longer", vm, "%", 0, 15, 0.2)}, nil})
+		}
 		for i := 1; len(good) < 60; i++ {
 			g := c{"Gäste", fmt.Sprintf("VM %d", 100+i), "läuft", nil, nil}
 			if vm := fmt.Sprintf("vm/%d", 100+i); i <= 6 {
